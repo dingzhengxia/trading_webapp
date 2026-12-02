@@ -5,7 +5,7 @@
      dock 只留一个「开仓」入口：点进去即见配置 + 摘要 + 两个动作，
      不再「选币 → 关面板 → 再点开仓」来回跳。 -->
 <template>
-  <div>
+  <div :ref="pull.setRoot">
     <!-- 未配置提示：多空币种列表均为空时引导先去抽屉里配置（可关闭，本次会话不再出现） -->
     <v-alert
       v-if="showSetupHint"
@@ -26,6 +26,18 @@
         还没配置开仓参数，先设置币种与金额 →
       </span>
     </v-alert>
+
+    <!-- 顶部下拉刷新指示器（手机手势：顶部下拉拉出新仓位） -->
+    <div
+      class="pull-indicator"
+      :class="{ 'pull-ready': pull.distance.value >= pull.threshold, 'pull-active': pull.refreshing.value }"
+      :style="{ transform: `translate(-50%, ${Math.min(pull.distance.value, 60)}px)` }"
+    >
+      <v-icon size="18">
+        {{ pull.refreshing.value ? 'mdi-refresh' : (pull.distance.value >= pull.threshold ? 'mdi-arrow-up' : 'mdi-arrow-down') }}
+      </v-icon>
+      <span>{{ pull.refreshing.value ? '刷新中…' : (pull.distance.value >= pull.threshold ? '松手刷新' : '下拉刷新仓位') }}</span>
+    </div>
 
     <!-- 盈亏条 -->
     <PnlSummary />
@@ -170,6 +182,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { usePositionStore } from '@/stores/positionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useDraftSettings } from '@/composables/useDraftSettings'
+import { usePullToRefresh } from '@/composables/usePullToRefresh'
 import ControlPanel from '@/components/ControlPanel.vue'
 import PositionsTable from '@/components/PositionsTable.vue'
 import PnlSummary from '@/components/PnlSummary.vue'
@@ -191,6 +204,9 @@ const configTabs = [
 
 const uiStore = useUiStore()
 const positionStore = usePositionStore()
+
+// 手机：页面顶部下拉 → 只刷新持仓/盈亏数据（不整页 reload）
+const pull = usePullToRefresh(ref<HTMLElement | null>(null), () => positionStore.fetchPositions())
 const settingsStore = useSettingsStore()
 
 // 多空两张表的按钮只平本方向；这里用 side='all' 一次平掉全部（后端与弹窗均已支持）
@@ -488,5 +504,35 @@ onMounted(() => {
     padding-left: 8px !important;
     padding-right: 8px !important;
   }
+}
+
+/* 顶部下拉刷新指示器：固定顶部居中的小胶囊，跟手指走（阻尼后距离） */
+.pull-indicator {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--v-theme-on-surface);
+  background: rgba(var(--v-theme-surface-variant), 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  opacity: 0.92;
+  transition: opacity 0.15s;
+}
+.pull-indicator.pull-active .v-icon {
+  animation: pull-spin 0.8s linear infinite;
+}
+.pull-indicator.pull-ready {
+  color: rgb(var(--v-theme-primary));
+}
+@keyframes pull-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 </style>
