@@ -30,6 +30,21 @@
     <!-- 盈亏条 -->
     <PnlSummary />
 
+    <!-- 全局一键平仓：多空两张表的「批量平仓」只平本方向，这里一次平掉全部 -->
+    <div class="d-flex justify-end mb-3">
+      <v-btn
+        color="error"
+        variant="outlined"
+        size="small"
+        prepend-icon="mdi-close-circle-multiple"
+        :disabled="uiStore.isRunning || positionStore.positions.length === 0"
+        @click="handleCloseAllPositions"
+      >
+        一键平仓（多+空全部）
+      </v-btn>
+      <HelpTip :text="HELP.position.closeAllPositionsBtn" />
+    </div>
+
     <!-- 多空持仓：lg 双列 6:6，<lg 纵向。反手 / 平仓都在每张表的行上操作 -->
     <v-row>
       <v-col cols="12" lg="6">
@@ -176,6 +191,11 @@ const configTabs = [
 const uiStore = useUiStore()
 const positionStore = usePositionStore()
 const settingsStore = useSettingsStore()
+
+// 多空两张表的按钮只平本方向；这里用 side='all' 一次平掉全部（后端与弹窗均已支持）
+const handleCloseAllPositions = () => {
+  uiStore.openCloseDialog({ type: 'by_side', side: 'all' })
+}
 // 动作区摘要读草稿：刚改的币种/金额立刻反映在摘要里，不用等防抖保存回写 store。
 // 注意 commitDraft 与 ControlPanel 是同一份模块级单例，动作与表单不会互相打架。
 const { draft, hydrated, isDirty, lastSavedAt, commitDraft } = useDraftSettings()
