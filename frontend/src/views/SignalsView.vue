@@ -139,15 +139,12 @@
         <ScanScopePanel
           :enabled="status.enabled"
           :saving-scan="savingScan"
-          :static-symbols="scanStaticSymbols"
-          :static-items="staticSymbolItems"
           :top-n="scopeTopN"
           :timeframes="scopeTimeframes"
           :timeframe-options="timeframeOptions"
           :valid="scopeValid"
           :saving="savingScope"
           :dirty="scopeDirty"
-          @update:static-symbols="setStaticSymbols"
           @update:top-n="onScopeTopNChange"
           @update:timeframes="onScopeTimeframesChange"
           @toggle="onToggleScan"
@@ -248,12 +245,10 @@ import {
   savingScan,
   savingScope,
   savingSltpGuard,
-  scanStaticSymbols,
   scopeDirty,
   scopeTimeframes,
   scopeTopN,
   scopeValid,
-  staticSymbolItems,
 } from '@/composables/signalsFormState'
 import { useSignalsConfig } from '@/composables/useSignalsConfig'
 import { useSignalsActions } from '@/composables/useSignalsActions'
@@ -289,7 +284,6 @@ const {
 const {
   onToggleScan,
   saveScanScope,
-  setStaticSymbols,
   onScopeTopNChange,
   onScopeTimeframesChange,
   onPushVolumeChange,

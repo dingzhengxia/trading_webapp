@@ -7,7 +7,6 @@
  * 表单状态与校验来自 signalsFormState.ts，本层不做任何直接 api 调用。
  */
 import { useSnackbarStore } from '@/stores/snackbar'
-import { normalizeSymbolInput } from './signalsFormState'
 import {
   autoForm,
   autoFormDirty,
@@ -28,7 +27,6 @@ import {
   savingScan,
   savingScope,
   savingSltpGuard,
-  scanStaticSymbols,
   scopeDirty,
   scopeTimeframes,
   scopeTopN,
@@ -82,8 +80,9 @@ const onToggleScan = async (value: unknown): Promise<void> => {
 const saveScanScope = async (): Promise<void> => {
   if (!scopeValid.value || savingScope.value) return
   savingScope.value = true
+  // 静态币列表已移到设置页维护（2026-12-02），这里不再回写该键，
+  // 避免信号页保存时用旧值覆盖用户刚在设置页改好的静态币。
   const payload = {
-    signal_scan_static_symbols: [...scanStaticSymbols.value],
     signal_scan_top_n: Number(scopeTopN.value),
     signal_scan_timeframes: [...scopeTimeframes.value],
   }
@@ -91,13 +90,12 @@ const saveScanScope = async (): Promise<void> => {
   if (result.ok) {
     scopeDirty.value = false
     useSnackbarStore().show({
-      message: `扫描范围已保存（静态币 ${scanStaticSymbols.value.length} 个 / Top ${scopeTopN.value}）。`,
+      message: `扫描范围已保存（Top ${scopeTopN.value}）。`,
       color: 'success',
     })
     pushLog(
-      '[前端] 扫描范围已保存：静态币 ' +
-        (scanStaticSymbols.value.join(',') || '无') +
-        `；Top ${scopeTopN.value}；周期 ${scopeTimeframes.value.join('/')}`,
+      '[前端] 扫描范围已保存：' +
+        `Top ${scopeTopN.value}；周期 ${scopeTimeframes.value.join('/')}`,
       'success',
     )
     await fetchSignals(true)
@@ -108,15 +106,6 @@ const saveScanScope = async (): Promise<void> => {
     })
   }
   savingScope.value = false
-}
-
-const setStaticSymbols = (value: unknown): void => {
-  const list = Array.isArray(value) ? value : []
-  // 顺序稳定：新选中的追加在尾部，避免 chips 顺序抖动
-  scanStaticSymbols.value = [
-    ...new Set(list.map((item) => normalizeSymbolInput(String(item))).filter(Boolean)),
-  ]
-  scopeDirty.value = true
 }
 
 const onScopeTopNChange = (value: number): void => {
@@ -388,7 +377,6 @@ export function useSignalsActions() {
     // 扫描开关与范围
     onToggleScan,
     saveScanScope,
-    setStaticSymbols,
     onScopeTopNChange,
     onScopeTimeframesChange,
     // 推送

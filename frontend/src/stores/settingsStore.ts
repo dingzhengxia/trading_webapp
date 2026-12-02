@@ -68,6 +68,8 @@ const defaultSettings: UserSettings = {
   trade_cooldown_loss_streak: 2,
   trade_cooldown_until: null,
   trade_cooldown_triggered_by: null,
+  // 信号扫描静态币（多页面共用；服务端 user_settings 会覆盖此默认值）
+  signal_scan_static_symbols: [],
   rebalance_method: 'multi_factor_weakest',
   rebalance_top_n: 50,
   rebalance_min_volume_usd: 20000000,

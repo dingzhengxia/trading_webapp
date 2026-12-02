@@ -256,3 +256,17 @@ body {
     transition: none !important;
   }
 }
+
+/* ---------------- 5. 表单间距 ---------------- */
+
+/* dense 网格里的输入控件垂直呼吸感（2026-12-02 用户反馈：字段全挤在一起）。
+   Vuetify 的 v-row--dense 只给 v-col 4px 内边距，两行字段之间仅 8px，
+   而浮动 label 压在字段上边框、helper 文字挂在下边框，视觉上直接贴住相邻字段。
+   给 dense 行内的输入控件统一加底部外距，任何页面的参数表单都不再互相挤压。 */
+.v-row--dense > .v-col > .v-input {
+  margin-bottom: 8px;
+}
+/* v-row 顶层的字段（不在 v-col 里的裸字段，如部分对话框表单）同样生效 */
+.v-row--dense > .v-input {
+  margin-bottom: 8px;
+}

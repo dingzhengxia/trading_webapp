@@ -237,6 +237,33 @@
                     sm="3"
                   />
                 </v-row>
+
+                <!-- 信号扫描静态币：多页面共用（钉钉实时推送 / 逆势开仓检查范围），
+                     原先在信号页配置抽屉里，现归入设置页统一管理（2026-12-02 用户要求） -->
+                <SectionHeader
+                  icon="mdi-radar"
+                  title="信号扫描"
+                  description="静态币始终扫描并在钉钉实时推送，其余按成交额补足 Top N"
+                  spaced
+                />
+                <v-row dense>
+                  <v-col cols="12">
+                    <SmartSelect
+                      v-model="draft.signal_scan_static_symbols"
+                      :items="settingsStore.availableCoins"
+                      label="静态币种"
+                      multiple
+                      clearable
+                      searchable
+                      hint="改完自动保存；同时决定逆势开仓提示的检查范围"
+                      :hide-details="false"
+                    >
+                      <template #append-inner>
+                        <HelpTip :text="HELP.signals.staticSymbols" />
+                      </template>
+                    </SmartSelect>
+                  </v-col>
+                </v-row>
               </v-card-text>
             </v-window-item>
 
@@ -275,6 +302,7 @@ import AppDockFooter from '@/components/AppDockFooter.vue'
 import PageSkeleton from '@/components/PageSkeleton.vue'
 import SectionHeader from '@/components/SectionHeader.vue'
 import NumberField from '@/components/NumberField.vue'
+import SmartSelect from '@/components/SmartSelect.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import { HELP } from '@/config/help'
 

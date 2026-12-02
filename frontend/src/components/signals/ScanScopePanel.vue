@@ -1,5 +1,5 @@
 <!-- frontend/src/components/signals/ScanScopePanel.vue -->
-<!-- 扫描范围：静态币 / Top N 补足 / 周期。原先挤在首屏，现在收进 Tab -->
+<!-- 扫描范围：Top N 补足 / 周期。静态币列表已移到设置页（多页面共用，2026-12-02） -->
 <template>
   <div>
     <SectionHeader
@@ -25,25 +25,11 @@
     <SectionHeader
       icon="mdi-format-list-checks"
       title="扫描范围"
-      description="静态币始终扫描并在钉钉实时推送，其余按成交额补足 Top N"
+      description="静态币始终扫描并在钉钉实时推送（在设置页维护），其余按成交额补足 Top N"
     />
 
     <v-row dense>
-      <v-col cols="12" md="6">
-        <SmartSelect
-          :model-value="staticSymbols"
-          :items="staticItems"
-          label="静态币种"
-          :help="HELP.signals.staticSymbols"
-          multiple
-          clearable
-          searchable
-          hint="从备选池中搜索选择，始终扫描并实时推送"
-          :hide-details="false"
-          @update:model-value="emit('update:staticSymbols', $event)"
-        />
-      </v-col>
-      <v-col cols="6" sm="4" md="2">
+      <v-col cols="6" sm="4" md="6">
         <v-text-field
           :model-value="topN"
           label="Top N 补足"
@@ -59,7 +45,7 @@
           </template>
         </v-text-field>
       </v-col>
-      <v-col cols="12" sm="8" md="4">
+      <v-col cols="12" sm="8" md="6">
         <SmartSelect
           :model-value="timeframes"
           :items="timeframeOptions"
@@ -101,8 +87,6 @@ withDefaults(
   defineProps<{
     enabled: boolean
     savingScan?: boolean
-    staticSymbols: string[]
-    staticItems: string[]
     topN: number
     timeframes: string[]
     timeframeOptions: string[]
@@ -114,7 +98,6 @@ withDefaults(
 )
 
 const emit = defineEmits<{
-  (e: 'update:staticSymbols', value: unknown): void
   (e: 'update:topN', value: number): void
   (e: 'update:timeframes', value: unknown): void
   (e: 'toggle', value: unknown): void
