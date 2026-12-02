@@ -16,7 +16,8 @@
     "check:contrast": "node scripts/check-contrast.mjs",
     "type-check": "vue-tsc --build",
     "lint": "eslint . --fix",
-    "format": "prettier --write src/"
+    "format": "prettier --write src/",
+    "build:apk": "npx vue-tsc --build --force && npx vite build --mode apk --outDir ../mobile-apk/app/src/main/assets/web --emptyOutDir"
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",

@@ -23,6 +23,16 @@ class WebSocketService {
   private readonly CONNECTION_TIMEOUT = this.HEARTBEAT_INTERVAL + 5000 // 30秒没收到任何消息则认为超时
 
   private getWebSocketUrl(): string {
+    // APK 内置包（vite --mode apk）：页面本地加载，WS 必须指向交易服务器
+    const apkBase = import.meta.env.VITE_API_BASE
+    if (apkBase) {
+      const protocol = apkBase.startsWith('https:') ? 'wss:' : 'ws:'
+      const host = apkBase.replace(/^https?:\/\//, '').replace(/\/$/, '')
+      const authStore = useAuthStore()
+      const token = authStore.isAuthenticated ? authStore.accessKey : ''
+      const suffix = token ? `?token=${encodeURIComponent(token)}` : ''
+      return `${protocol}//${host}/ws${suffix}`
+    }
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const host = import.meta.env.DEV ? `${window.location.hostname}:8000` : window.location.host
     // R-P0-5：握手带 ?token=（与 REST 同一把 Access Key）；未认证时不带，由后端 4401 拒绝

@@ -32,6 +32,7 @@ data/
 .env
 .env.*
 !.env.example
+!.env.apk
 .tools-venv/
 .venv312/
 
@@ -39,3 +40,5 @@ data/
 # 而 Vite 解析无扩展名导入时 .js 优先于 .ts，入库后线上会跑到过期产物。项目纯 TS，禁止 src 下 .js 入库。
 frontend/src/*.js
 frontend/src/**/*.js
+# APK 内置前端产物：云端构建时现打，不入库
+mobile-apk/app/src/main/assets/web/

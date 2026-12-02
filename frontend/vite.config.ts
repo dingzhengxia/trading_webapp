@@ -6,7 +6,9 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 import vuetify from 'vite-plugin-vuetify'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // APK 内置包（--mode apk）：资源用相对路径，页面从 appassets.local 本地域加载
+  base: mode === 'apk' ? './' : '/',
   plugins: [
     vue(),
     vueDevTools(),
@@ -37,4 +39,4 @@ export default defineConfig({
     host: '0.0.0.0', // 监听所有网络接口
     port: 5173,      // 保持默认端口
   }
-})
+}));

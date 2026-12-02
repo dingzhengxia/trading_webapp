@@ -1,7 +1,7 @@
 // frontend/src/router.ts
 // 命名与路径按重设计规格 §1.1：仪表盘→总览(/overview)、交易终端→交易、信号监控→信号、
 // 仓位保护→风控、应用设置→设置；`/` 重定向到 `/trading`（默认落地最高频任务）。
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 
 // 路由级懒加载：各页面不打包进首屏 chunk（原首屏 JS 约 690KB）
 const DashboardView = () => import('@/views/DashboardView.vue')
@@ -72,7 +72,8 @@ const routes: Array<RouteRecordRaw> = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(import.meta.env.BASE_URL),
+  // APK 内置包（--mode apk）本地加载，没有服务端 URL 重写，必须用 hash 模式
+  history: import.meta.env.MODE === 'apk' ? createWebHashHistory() : createWebHistory(import.meta.env.BASE_URL),
   routes,
 })
 

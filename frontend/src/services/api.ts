@@ -4,6 +4,9 @@ import { useAuthStore } from '@/stores/authStore'
 import { useUiStore } from '@/stores/uiStore'
 
 const getApiBaseUrl = () => {
+  // APK 内置包（vite --mode apk）：页面从本地 assets 加载，API 必须指向交易服务器
+  const apkBase = import.meta.env.VITE_API_BASE
+  if (apkBase) return apkBase
   if (import.meta.env.DEV) {
     // 在开发模式下，前端运行在 5173 端口，后端在 8000 端口
     return `${window.location.protocol}//${window.location.hostname}:8000`
