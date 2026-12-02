@@ -133,6 +133,20 @@ async def websocket_endpoint(websocket: WebSocket):
         manager.disconnect(websocket)
 
 
+# CORS 无条件安装：APK 内置包的前端从本地域（http://appassets.local）跨域调用
+# API/WS，服务器必须回 CORS 头，否则 WebView 会拦截响应、表现为「密钥验证失败」。
+# 以前只在非 Docker 分支装（Docker 下前端同源用不到）；APK 离线包上线后不再成立。
+# 同源请求带 Origin 时只是多回显几个 CORS 响应头，无副作用。
+from fastapi.middleware.cors import CORSMiddleware
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,   # 使用请求头鉴权（X-API-KEY），不使用 Cookie 凭据
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 if IS_DOCKER:
     if not STATIC_FILES_DIR.exists():
         # Docker 模式下静态目录缺失时只给出明确日志，不因挂载失败而崩溃
@@ -156,14 +170,3 @@ if IS_DOCKER:
                     status_code=500
                 )
             return FileResponse(index_path)
-else:
-    from fastapi.middleware.cors import CORSMiddleware
-
-    # 使用请求头鉴权，不使用 Cookie 凭据，因此关闭 allow_credentials 以符合 CORS 规范
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
