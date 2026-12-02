@@ -36,8 +36,10 @@ class TradingService:
         self._lock = threading.Lock()
         self._last_request_id: Optional[str] = None
 
-        self.CONCURRENT_OPEN_TASKS = 5
-        self.CONCURRENT_CLOSE_TASKS = 10
+        # 交易执行（开/平仓）已走裸 ccxt，只受币安官方权重限流，不再叠加
+        # RestGuardian 的 80ms 串行节流 + 并发 3，因此可以适当提高并发以尽快完成。
+        self.CONCURRENT_OPEN_TASKS = 10
+        self.CONCURRENT_CLOSE_TASKS = 20
 
     def get_current_status(self) -> Dict[str, Any]:
         with self._lock:
@@ -331,11 +333,18 @@ class TradingService:
 
     def dispatch_tasks(self, task_name: str, tasks_data: List[Tuple[str, float]], task_type: str,
                        config: Dict[str, Any], background_tasks: BackgroundTasks, request_id: Optional[str] = None):
+        """把一批任务提交到后台。
+
+        交易执行统一走 get_exchange_for_task()（裸 ccxt，过快执行），不再被
+        RestGuardian 的 80ms 串行节流 + 并发 3 拖慢；裸实例仍受币安官方限流。
+        """
         task_coro = self._generic_task_loop(tasks_data, task_type, config, task_name)
         return self._start_task(task_name, task_coro, background_tasks, request_id)
 
     async def _generic_task_loop(self, tasks_data: List, task_type: str, config: Dict[str, Any], task_name: str):
         async with get_exchange_for_task() as exchange:
+            # exchange 已是裸 ccxt（见 exchange_manager.get_exchange_for_task）：
+            # 自带 enableRateLimit=True 遵守币安官方权重限流，故可直接高并发。
             async def worker(task_item):
                 if task_type == 'CLOSE_ORDER':
                     full_symbol, ratio = task_item

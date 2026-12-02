@@ -11,12 +11,16 @@ from .rest_guardian import shared_guardian
 
 
 # --- 核心修改在这里 ---
-async def get_exchange_with_timeout(timeout=20):
-    """获取交易所实例（GuardedExchange 代理），并设置一个总的连接和加载市场的超时。
+async def get_exchange_with_timeout(timeout=20, guarded=True):
+    """获取交易所实例，并设置一个总的连接和加载市场的超时。
 
-    R-P1-1：全项目唯一接触裸 ccxt 的构造点在这里——拿到原始实例后立即包一层
-    GuardedExchange，之后 get_shared_exchange()/get_exchange_for_task()/
-    get_exchange_dependency() 返回的都是代理实例，业务代码调用形态不变。
+    R-P1-1：全项目唯一接触裸 ccxt 的构造点在这里。
+
+    :param guarded: True（默认）返回 GuardedExchange 代理，受 RestGuardian 的
+      串行节流/并发/熔断保护，供读接口、信号扫描等高频读链路使用；
+      False 返回裸 ccxt，仅供后台交易执行任务（get_exchange_for_task）使用——
+      这类任务要求尽快完成开仓/平仓，不能再被 80ms 全局节流 + 并发 3 拖慢。
+      裸实例仍带 ccxt 自带 enableRateLimit=True（遵守币安官方限流，不会 429/418）。
     """
     settings = load_settings()
     try:
@@ -31,7 +35,7 @@ async def get_exchange_with_timeout(timeout=20):
             ),
             timeout=timeout
         )
-        return wrap_exchange(exchange, shared_guardian())
+        return wrap_exchange(exchange, shared_guardian()) if guarded else exchange
     except asyncio.TimeoutError:
         logger.error(f"获取交易所连接在 {timeout} 秒内超时！请检查API Key/Secret、网络或代理设置。")
         raise ConnectionAbortedError(f"获取交易所连接超时 ({timeout}s)")
@@ -91,8 +95,15 @@ async def get_exchange_dependency():
 
 @contextlib.asynccontextmanager
 async def get_exchange_for_task():
-    """为后台任务提供一个安全的交易所实例上下文（独立实例、用完 close）。"""
-    exchange = await get_exchange_with_timeout()
+    """为后台交易执行任务提供裸 ccxt 实例（独立实例、用完 close）。
+
+    交易执行（开仓/平仓/撤单/补仓/同步 SL-TP/再平衡）要求尽快完成，因此这里
+    刻意返回**未包装**的裸实例，绕过 RestGuardian 的 80ms 串行节流 + 并发 3。
+    安全性由 ccxt 自带 enableRateLimit 保证（遵守币安官方权重限流）。
+    读接口、信号扫描、保护引擎请改用 get_shared_exchange / get_exchange_dependency
+    （它们仍受 RestGuardian 保护）。
+    """
+    exchange = await get_exchange_with_timeout(guarded=False)
     try:
         yield exchange
     finally:
