@@ -40,6 +40,10 @@ DEFAULTS: Dict[str, Any] = {
     'trade_cooldown_loss_streak': 2,
     'trade_cooldown_until': None,
     'trade_cooldown_triggered_by': None,
+    # 连亏计数的基线（ISO 时间）：手动关闭/到期解除时写入——解除前的旧亏损
+    # 不再参与「连亏自动触发」，否则同一批旧亏损会在下一次开仓时立刻把
+    # 冷静期重新打开，表现为"手动关掉也没用 / 到期后全天连环冷却"。
+    'trade_cooldown_streak_baseline': None,
 }
 
 _income_cache: Dict[str, Tuple[float, Any]] = {}
@@ -107,15 +111,32 @@ def open_cooldown(triggered_by: str, minutes: Optional[int] = None,
 
 
 def release_cooldown() -> None:
-    """解除冷静（到期惰性解除 / 用户手动关闭共用）。"""
+    """解除冷静（到期惰性解除 / 用户手动关闭共用）。
+
+    同时把连亏计数基线推到当前时刻：解除前的旧亏损不再触发自动冷静，
+    只有解除之后**新产生**的操作才重新计数（否则同一批旧亏损会在下一次
+    开仓时立刻把冷静期重新打开，用户怎么关都关不掉）。
+    """
     settings = _load_settings()
     if not bool(settings.get('trade_cooldown_enabled', False)):
         return
     settings['trade_cooldown_enabled'] = False
     settings['trade_cooldown_until'] = None
     settings['trade_cooldown_triggered_by'] = None
+    settings['trade_cooldown_streak_baseline'] = datetime.now(timezone.utc).isoformat()
     _save(settings)
-    logger.info('✅ 开仓冷静期已解除，恢复开仓')
+    logger.info('✅ 开仓冷静期已解除，恢复开仓（解除前的亏损不再触发连亏冷静）')
+
+
+def _baseline_ms(settings: Dict[str, Any]) -> Optional[int]:
+    """连亏计数基线（UTC 毫秒）；未设置返回 None。"""
+    raw = settings.get('trade_cooldown_streak_baseline')
+    if not raw:
+        return None
+    try:
+        return int(datetime.fromisoformat(str(raw)).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return None
 
 
 # ------------------------------------------------------------------ 当日盈亏
@@ -204,6 +225,10 @@ async def blocking_reason(exchange: Any) -> Optional[str]:
         minutes = int(settings.get('trade_cooldown_minutes',
                                    DEFAULTS['trade_cooldown_minutes']) or 60)
         rows = await _fetch_income_today(exchange)
+        baseline = _baseline_ms(settings)
+        if baseline:
+            # 解除冷静前的旧亏损不参与连亏判定（见 release_cooldown 注释）
+            rows = [r for r in rows if int(r.get('time') or 0) > baseline]
         tail = consecutive_losses(aggregate_operations(rows), streak)
         if not tail:
             return None

@@ -95,6 +95,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     'trade_cooldown_loss_streak': 2,
     'trade_cooldown_until': None,
     'trade_cooldown_triggered_by': None,
+    # 连亏计数基线：解除冷静时写入，解除前的旧亏损不再自动触发冷静
+    'trade_cooldown_streak_baseline': None,
     # 逆势开仓提示闸（protection/trend_guard.py）：连续确认逆势计数与阈值
     'trend_against_streak': 0,
     'trend_against_max_streak': 3,

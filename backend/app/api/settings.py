@@ -128,6 +128,9 @@ def _apply_cooldown_specials(updated: Dict[str, Any], current_settings: Dict[str
     else:
         updated['trade_cooldown_until'] = None
         updated['trade_cooldown_triggered_by'] = None
+        # 连亏计数基线推到当前时刻：解除前的旧亏损不再自动触发冷静
+        # （否则下一次开仓会被同一批旧亏损立刻重新关进冷静期，关了等于没关）
+        updated['trade_cooldown_streak_baseline'] = datetime.now(timezone.utc).isoformat()
 
 
 @router.post("")

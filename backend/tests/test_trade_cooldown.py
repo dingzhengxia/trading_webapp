@@ -142,6 +142,48 @@ def test_income_failure_passes(monkeypatch):
     assert asyncio.run(tc.blocking_reason(_FakeExchange())) is None
 
 
+# ------------------------------------------------------------------ 解除基线
+def test_release_sets_baseline_and_old_losses_do_not_retrigger(monkeypatch):
+    """手动解除/到期解除后，解除前的旧亏损不得立刻重新触发冷静（用户 2026-12-03 反馈）。"""
+    _patch_income(monkeypatch, [
+        _income(_ts(30.0), -20.0), _income(_ts(5.0), -12.0),  # 两笔旧亏损操作
+    ])
+    # 先触发一次自动冷静，再手动解除
+    tc.open_cooldown('auto', 60)
+    tc.release_cooldown()
+    settings = app_config.load_settings()
+    assert settings['trade_cooldown_streak_baseline']  # 基线已写入
+    # 同一批旧亏损再过闸门：不再触发（放行）
+    assert asyncio.run(tc.blocking_reason(_FakeExchange())) is None
+    assert bool(settings_get_enabled()) is False
+
+
+def test_new_losses_after_release_retrigger(monkeypatch):
+    """解除后的新亏损照常计数：新亏 2 次 → 自动冷静。"""
+    tc.open_cooldown('auto', 60)
+    tc.release_cooldown()
+    baseline_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    _patch_income(monkeypatch, [
+        _income(baseline_ms - 60_000, -20.0),    # 解除前的旧亏损
+        _income(baseline_ms + 300_000, -10.0),   # 解除后新亏 1（相隔>3min，独立操作）
+        _income(baseline_ms + 600_000, -5.0),    # 解除后新亏 2
+    ])
+    reason = asyncio.run(tc.blocking_reason(_FakeExchange()))
+    assert reason and '自动进入冷静期' in reason
+
+
+def test_settings_disable_sets_baseline():
+    from app.api.settings import _apply_cooldown_specials
+    current = {'trade_cooldown_enabled': True, 'trade_cooldown_minutes': 60}
+    updated = {'trade_cooldown_enabled': False}
+    _apply_cooldown_specials(updated, current)
+    assert updated['trade_cooldown_streak_baseline']
+
+
+def settings_get_enabled():
+    return app_config.load_settings().get('trade_cooldown_enabled')
+
+
 # ------------------------------------------------------------------ settings API 钩子
 def test_settings_specials_open_sets_until_and_close_clears():
     from app.api.settings import _apply_cooldown_specials
