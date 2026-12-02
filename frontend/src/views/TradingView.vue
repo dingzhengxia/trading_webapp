@@ -70,11 +70,12 @@
       prepend-icon="mdi-tune-vertical"
       height="44"
       min-width="168"
+      class="dock-btn"
       @click="openConfig"
     >
       开仓
     </v-btn>
-    <HelpTip :text="HELP.trading.btnOpenDock" />
+    <HelpTip class="d-none d-sm-inline-flex" :text="HELP.trading.btnOpenDock" />
 
     <!-- 一键全平：与「开仓」并列，多空两张表各平本方向，这里一次平掉全部 -->
     <v-btn
@@ -83,12 +84,13 @@
       prepend-icon="mdi-close-circle-multiple"
       height="44"
       min-width="168"
+      class="dock-btn"
       :disabled="uiStore.isRunning || positionStore.positions.length === 0"
       @click="handleCloseAllPositions"
     >
       一键平仓
     </v-btn>
-    <HelpTip :text="HELP.position.closeAllPositionsBtn" />
+    <HelpTip class="d-none d-sm-inline-flex" :text="HELP.position.closeAllPositionsBtn" />
   </AppDockFooter>
 
   <!-- 共享参数抽屉（与信号页复用同一个 ConfigDrawer，禁止各写一套） -->
@@ -473,6 +475,18 @@ onMounted(() => {
   .open-actions > .v-btn {
     flex: 1 1 0;
     height: 48px !important;
+  }
+}
+
+/* 手机断点（与 Vuetify sm 600px 对齐，HelpTip 的 d-sm 类同口径）：
+   dock 两个按钮平分宽度——min-width:168 × 2 + 帮助角标在一加手机上必然溢出，
+   按钮被截成「一键平」的根因。帮助角标已在模板用 d-none d-sm-inline-flex 隐藏。 */
+@media (max-width: 599px) {
+  .dock-btn {
+    flex: 1 1 0;
+    min-width: 0 !important;
+    padding-left: 8px !important;
+    padding-right: 8px !important;
   }
 }
 </style>
