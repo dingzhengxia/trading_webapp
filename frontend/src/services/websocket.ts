@@ -138,6 +138,14 @@ class WebSocketService {
             positionStore.updatePositionContracts(full_symbol, ratio)
           }
           break
+        case 'trend_confirm_required':
+          // 逆势开仓确认：后端检出日线趋势与开仓方向相反，弹框让用户二次确认
+          uiStore.openTrendConfirm(data.payload)
+          break
+        case 'trend_cooldown':
+          // 连续逆势确认达到阈值，后端已自动打开冷静期
+          uiStore.showTrendNotice(data.payload?.message || '已自动进入冷静期')
+          break
       }
     }
 

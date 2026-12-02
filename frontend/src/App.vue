@@ -107,6 +107,7 @@
     <WeightConfigDialog v-model="uiStore.showWeightDialog" />
     <ProgressBar />
     <AccessKeyDialog />
+    <TrendConfirmDialog />
     <AppSnackbar />
   </v-app>
 </template>
@@ -130,6 +131,7 @@ import CloseDialog from '@/components/CloseDialog.vue'
 import WeightConfigDialog from '@/components/WeightConfigDialog.vue'
 import ProgressBar from '@/components/ProgressBar.vue'
 import AccessKeyDialog from '@/components/AccessKeyDialog.vue'
+import TrendConfirmDialog from '@/components/TrendConfirmDialog.vue'
 import AppSnackbar from '@/components/AppSnackbar.vue'
 
 // 初始化所有需要的 store

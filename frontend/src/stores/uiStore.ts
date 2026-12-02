@@ -12,6 +12,15 @@ export type CloseTarget =
   | { type: 'by_side'; side: 'long' | 'short' | 'all' }
   | { type: 'selected'; positions: Position[] }
 
+// 逆势开仓确认：后端 trend_guard 检出逆势后广播，前端弹框让用户二次确认
+export interface TrendConfirmState {
+  requestId: string
+  message: string
+  items: Array<{ coin: string; full_symbol?: string; side: string; side_label?: string; trend_label?: string }>
+  streak: number
+  max: number
+}
+
 export const useUiStore = defineStore('ui', () => {
   const logStore = useLogStore()
 
@@ -41,6 +50,16 @@ export const useUiStore = defineStore('ui', () => {
   const showCloseDialog = ref(false)
   const closeTarget = ref<CloseTarget | null>(null)
   const showWeightDialog = ref(false)
+
+  // --- 逆势开仓确认 / 冷静触发提示 ---
+  const trendConfirm = ref<TrendConfirmState | null>(null)
+  const trendNotice = ref('')
+
+  // request_id → 原始请求信息：用户确认逆势后按原样重发（加 confirm_against_trend）
+  const pendingPayloads = new Map<
+    string,
+    { endpoint: EndpointPath; payload: object; taskName: string; totalTasks: number }
+  >()
 
   let progressResetTimer: number
   // 停止指令兜底：后端若因交易所请求卡住而未能广播 status(false)，必须恢复按钮可用
@@ -87,6 +106,13 @@ export const useUiStore = defineStore('ui', () => {
     }
     const requestId = `req-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
     const payloadWithId = { ...payload, request_id: requestId }
+
+    // 留档：逆势确认后需要按原 payload 重发（Map 上限 20，防长时间驻留泄漏）
+    pendingPayloads.set(requestId, { endpoint, payload: payloadWithId, taskName, totalTasks })
+    if (pendingPayloads.size > 20) {
+      const oldest = pendingPayloads.keys().next().value
+      if (oldest !== undefined) pendingPayloads.delete(oldest)
+    }
 
     setStatus(`正在提交: ${taskName}...`, true)
     updateProgress({
@@ -211,6 +237,57 @@ export const useUiStore = defineStore('ui', () => {
     showCloseDialog.value = true
   }
 
+  // --- 逆势开仓确认 / 冷静触发提示（WS 事件驱动，见 TrendConfirmDialog）---
+  function openTrendConfirm(p: {
+    request_id: string
+    message: string
+    items: TrendConfirmState['items']
+    streak: number
+    max: number
+  }) {
+    trendConfirm.value = {
+      requestId: p.request_id,
+      message: p.message,
+      items: p.items || [],
+      streak: p.streak || 0,
+      max: p.max || 3,
+    }
+  }
+
+  function confirmTrend() {
+    const state = trendConfirm.value
+    if (!state) return
+    const saved = pendingPayloads.get(state.requestId)
+    trendConfirm.value = null
+    pendingPayloads.delete(state.requestId)
+    if (!saved) {
+      logStore.addLog({
+        message: '逆势开仓确认失败：找不到原始开仓请求，请重新发起。',
+        level: 'warning',
+        timestamp: new Date().toLocaleTimeString(),
+      })
+      setStatus('逆势开仓确认失败', false)
+      return
+    }
+    launchTask(saved.endpoint, { ...saved.payload, confirm_against_trend: true },
+      saved.taskName, saved.totalTasks)
+  }
+
+  function dismissTrend() {
+    const state = trendConfirm.value
+    trendConfirm.value = null
+    if (state) pendingPayloads.delete(state.requestId)
+    setStatus('已取消逆势开仓', false)
+  }
+
+  function showTrendNotice(message: string) {
+    trendNotice.value = message
+  }
+
+  function clearTrendNotice() {
+    trendNotice.value = ''
+  }
+
 
   return {
     logStore,
@@ -225,6 +302,13 @@ export const useUiStore = defineStore('ui', () => {
     showCloseDialog,
     closeTarget,
     showWeightDialog,
+    trendConfirm,
+    trendNotice,
+    openTrendConfirm,
+    confirmTrend,
+    dismissTrend,
+    showTrendNotice,
+    clearTrendNotice,
     statusColor,
     toggleTheme, // 导出 toggleTheme
     launchTask,

@@ -95,6 +95,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     'trade_cooldown_loss_streak': 2,
     'trade_cooldown_until': None,
     'trade_cooldown_triggered_by': None,
+    # 逆势开仓提示闸（protection/trend_guard.py）：连续确认逆势计数与阈值
+    'trend_against_streak': 0,
+    'trend_against_max_streak': 3,
 
     'enable_rebalance_filters': True,
     'rebalance_rsi_period': 14,

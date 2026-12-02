@@ -37,6 +37,9 @@ class Position(BaseModel):
 
 class BaseTaskRequest(BaseModel):
     request_id: Optional[str] = None
+    # 逆势开仓确认标记：首次请求 False，前端用户确认逆势提示后重发时为 True。
+    # 仅手动开仓/计划开仓链路消费（trend_guard），其它任务忽略。
+    confirm_against_trend: bool = False
 
 
 # --- 交易任务请求（只保留交易执行实际使用的字段，再平衡参数走 RebalanceCriteria）---

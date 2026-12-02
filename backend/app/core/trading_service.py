@@ -26,6 +26,8 @@ from ..logic.manual_trade_logic import (
 from ..logic.plan_calculator import calculate_trade_plan
 from ..logic.sl_tp_logic_async import cleanup_orphan_sltp_orders_async, set_tp_sl_for_position_async
 from ..models.schemas import ExecutionPlanRequest, ManualTradeRequest, SyncSltpRequest, TradePlanRequest
+from ..protection import trend_guard
+from ..protection.trend_guard import screen_entries
 
 
 class TradingService:
@@ -46,6 +48,35 @@ class TradingService:
             if self._is_running:
                 return {"is_running": True, "progress": self._task_progress}
             return {"is_running": False}
+
+    async def _trend_gate(self, request_id: Optional[str], entries: List[Dict[str, Any]],
+                          exchange: Any, confirm: bool) -> bool:
+        """逆势开仓提示闸（手动交易/计划开仓共用，见 protection/trend_guard.py）。
+
+        返回 True = 放行继续执行（无逆势，或用户已确认）；
+        返回 False = 首次逆势且未确认：已广播 trend_confirm_required，调用方应立即中止任务。
+        """
+        try:
+            against = await screen_entries(exchange, entries)
+            if against and not confirm:
+                await log_message(f"🧭 [逆势提示] {trend_guard.describe(against)}，"
+                                  f"等待前端确认（request_id={request_id}）", "warning")
+                await ws_manager.broadcast({'type': 'trend_confirm_required',
+                                            'payload': trend_guard.warn_payload(request_id, against)})
+                return False
+
+            # 用户已确认逆势（或全部顺势/中性）：计数（顺势清零），可能触发冷静期
+            outcome = trend_guard.note_confirmed(bool(against))
+            if outcome.get('message'):
+                await log_message(f"🧭 {outcome['message']}",
+                                  "warning" if against else "info")
+            if outcome.get('triggered'):
+                await ws_manager.broadcast({'type': 'trend_cooldown',
+                                            'payload': {'message': outcome['message']}})
+            return True
+        except Exception as e:  # noqa: BLE001 - 闸门故障不能阻断交易
+            await log_message(f"⚠️ 逆势检查异常（放行）: {e}", "warning")
+            return True
 
     async def _execute_and_log_task(self, task_name: str, task_coro: Awaitable):
         start_time = time.time()
@@ -304,6 +335,15 @@ class TradingService:
         pending_id = (pending_batch or {}).get('id')
 
         async with get_exchange_for_task() as exchange:
+            # 逆势开仓提示闸：日线趋势与开仓方向相反时，未确认则广播确认请求并中止
+            if order_plan:
+                allowed = await self._trend_gate(config.get('request_id'),
+                                                 [{'coin': it.get('coin'), 'side': it.get('side')}
+                                                  for it in order_plan],
+                                                 exchange, bool(config.get('confirm_against_trend')))
+                if not allowed:
+                    return
+
             async def worker(plan_item):
                 try:
                     ok = await process_order_with_sl_tp_async(
@@ -417,6 +457,15 @@ class TradingService:
             positions = await fetch_positions_with_pnl_async(exchange, config.get('leverage', 1))
             tasks = build_manual_trade_tasks(items, positions, config, default_value=default_value)
             results: List[Dict[str, Any]] = []
+
+            # 逆势开仓提示闸：日线趋势与开仓方向相反时，未确认则广播确认请求并中止
+            gate_entries = [{'coin': t.coin, 'side': t.side}
+                            for t in tasks if t.side and not t.skip_reason]
+            if gate_entries:
+                allowed = await self._trend_gate(payload.get('request_id'), gate_entries,
+                                                 exchange, bool(payload.get('confirm_against_trend')))
+                if not allowed:
+                    return
 
             async def worker(task):
                 try:
