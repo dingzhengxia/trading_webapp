@@ -13,3 +13,4 @@
 - 前端部署：frontend/dist 被 gitignore，Docker 构建时重新打包；改动需服务器重跑 ./deploy.sh。
 - 服务器 43.167.206.29:8000，API Key 见用户提供的密码。
 - 测试：pytest 全量在 backend/ 下运行，不用 pytest-asyncio（async 测试用 asyncio.run）。
+- APK：mobile-apk/ 零依赖 WebView 壳，前端产物打进 assets 本地加载（appassets.local 拦截），API/WS 走 .env.apk 的 VITE_API_BASE；GitHub Actions 云端打包并发布 Release；App 启动自动查 releases/latest 提示更新——发新版需 bump versionName。
