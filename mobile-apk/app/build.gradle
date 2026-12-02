@@ -10,17 +10,31 @@ android {
         applicationId "com.dzx.trading"
         minSdk 24
         targetSdk 34
-        versionCode 5
-        versionName "1.4"
+        versionCode 6
+        versionName "1.5"
     }
 
     buildFeatures {
         buildConfig true   // 自动更新检查读取 BuildConfig.VERSION_NAME
     }
 
+    // 固定签名：CI 每次构建用同一把钥匙，覆盖安装升级不会报「签名不同」(-7)
+    signingConfigs {
+        app {
+            storeFile file('../keystore/trading-release.keystore')
+            storePassword 'trading2026'
+            keyAlias 'trading'
+            keyPassword 'trading2026'
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.app
+        }
+        debug {
+            signingConfig signingConfigs.app
         }
     }
 

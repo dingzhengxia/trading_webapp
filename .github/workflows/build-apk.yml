@@ -42,16 +42,16 @@ jobs:
         run: npm run build:apk
         working-directory: frontend
 
-      - name: Build debug APK
-        run: gradle -p mobile-apk assembleDebug --no-daemon
+      - name: Build signed release APK
+        run: gradle -p mobile-apk assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp mobile-apk/app/build/outputs/apk/debug/app-debug.apk trading-terminal-debug.apk
+        run: cp mobile-apk/app/build/outputs/apk/release/app-release.apk trading-terminal.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: trading-apk
-          path: trading-terminal-debug.apk
+          path: trading-terminal.apk
           retention-days: 30
 
       # 发布成 Release：App 内自动更新检查走 releases/latest
@@ -61,7 +61,7 @@ jobs:
         run: |
           VERSION=$(grep versionName mobile-apk/app/build.gradle | sed -E 's/.*versionName "([^"]+)".*/\1/')
           TAG="v$VERSION"
-          gh release create "$TAG" trading-terminal-debug.apk \
+          gh release create "$TAG" trading-terminal.apk \
             --title "交易终端 v$VERSION" \
-            --notes "下载 trading-terminal-debug.apk 安装（覆盖安装即可升级，无需卸载）。" \
-            || gh release upload "$TAG" trading-terminal-debug.apk --clobber
+            --notes "下载 trading-terminal.apk 安装（覆盖安装即可升级，无需卸载）。" \
+            || gh release upload "$TAG" trading-terminal.apk --clobber
