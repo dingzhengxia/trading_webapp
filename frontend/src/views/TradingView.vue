@@ -30,21 +30,6 @@
     <!-- 盈亏条 -->
     <PnlSummary />
 
-    <!-- 全局一键平仓：多空两张表的「批量平仓」只平本方向，这里一次平掉全部 -->
-    <div class="d-flex justify-end mb-3">
-      <v-btn
-        color="error"
-        variant="outlined"
-        size="small"
-        prepend-icon="mdi-close-circle-multiple"
-        :disabled="uiStore.isRunning || positionStore.positions.length === 0"
-        @click="handleCloseAllPositions"
-      >
-        一键平仓（多+空全部）
-      </v-btn>
-      <HelpTip :text="HELP.position.closeAllPositionsBtn" />
-    </div>
-
     <!-- 多空持仓：lg 双列 6:6，<lg 纵向。反手 / 平仓都在每张表的行上操作 -->
     <v-row>
       <v-col cols="12" lg="6">
@@ -90,6 +75,20 @@
       开仓
     </v-btn>
     <HelpTip :text="HELP.trading.btnOpenDock" />
+
+    <!-- 一键全平：与「开仓」并列，多空两张表各平本方向，这里一次平掉全部 -->
+    <v-btn
+      variant="outlined"
+      color="error"
+      prepend-icon="mdi-close-circle-multiple"
+      height="44"
+      min-width="168"
+      :disabled="uiStore.isRunning || positionStore.positions.length === 0"
+      @click="handleCloseAllPositions"
+    >
+      一键平仓
+    </v-btn>
+    <HelpTip :text="HELP.position.closeAllPositionsBtn" />
   </AppDockFooter>
 
   <!-- 共享参数抽屉（与信号页复用同一个 ConfigDrawer，禁止各写一套） -->
