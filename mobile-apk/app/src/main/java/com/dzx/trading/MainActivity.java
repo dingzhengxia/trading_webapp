@@ -97,6 +97,10 @@ public class MainActivity extends Activity {
 
     private static final String UPDATE_API =
             "https://api.github.com/repos/dingzhengxia/trading_webapp/releases/latest";
+    private static final String UPDATE_PAGE =
+            "https://github.com/dingzhengxia/trading_webapp/releases/latest";
+    // workflow 固定上传的 APK 文件名（trading-terminal.apk），配合 tag 可拼出下载地址
+    private static final String APK_NAME = "trading-terminal.apk";
 
     private void scheduleUpdateCheck() {
         new Thread(() -> {
@@ -111,8 +115,18 @@ public class MainActivity extends Activity {
         }, "update-check").start();
     }
 
-    /** 返回 {tag, apkUrl}，拿不到返回 null */
+    /** 返回 {tag, apkUrl}，拿不到返回 null。
+     *  首选网页端点（releases/latest 302 到 /tag/vX.Y，无 API 限流），
+     *  失败再回退 api.github.com（匿名每小时 60 次，极易 403 被限流）。 */
     private String[] fetchLatestRelease() throws Exception {
+        try {
+            String tag = fetchTagViaRedirect();
+            if (tag != null) {
+                return new String[]{tag, UPDATE_PAGE.replace("/releases/latest", "")
+                        + "/releases/download/" + tag + "/" + APK_NAME};
+            }
+        } catch (Exception ignored) {
+        }
         HttpURLConnection conn = (HttpURLConnection) new URL(UPDATE_API).openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(8000);
@@ -132,6 +146,23 @@ public class MainActivity extends Activity {
         }
         if (tag.isEmpty() || apkUrl == null) return null;
         return new String[]{tag, apkUrl};
+    }
+
+    /** 通过 releases/latest 的 302 Location 解析最新 tag（如 v1.6）；拿不到返回 null */
+    private String fetchTagViaRedirect() throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(UPDATE_PAGE).openConnection();
+        conn.setInstanceFollowRedirects(false);   // 只取第一跳的 Location
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestProperty("User-Agent", "trading-terminal-app");
+        int code = conn.getResponseCode();
+        if (code != 302 && code != 301) return null;
+        String loc = conn.getHeaderField("Location");
+        if (loc == null) return null;
+        int i = loc.lastIndexOf("/tag/");
+        if (i < 0) return null;
+        String tag = loc.substring(i + 5).trim();
+        return tag.matches("v[0-9][0-9.]*") ? tag : null;
     }
 
     private static String readAll(InputStream in) throws IOException {
