@@ -17,7 +17,7 @@ trend_ema_long 组（26/50/120）。
 in-flight 去重），与信号扫描共用同一份限流合规层。
 """
 import time
-from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import pandas as pd
 from loguru import logger
@@ -86,26 +86,3 @@ class TrendFilter:
             logger.warning(f"📈 [趋势] {symbol} 日线趋势判定异常（放行）: {e}")
             return 'neutral'
         return _TREND_MAP.get(status, 'neutral')
-
-
-def make_trend_provider(get_filter: Callable[[], Optional[TrendFilter]],
-                        settings_loader: Callable[[], Dict[str, Any]],
-                        symbol_of: Callable[[Dict[str, Any]], str],
-                        ) -> Callable[[Dict[str, Any]], Awaitable[str]]:
-    """装配出 auto_trader 过滤链用的 trend_provider。
-
-    :param get_filter: 返回 TrendFilter 单例（可惰性创建）；None = 功能未装配，放行
-    :param settings_loader: 读 signal_auto_trade_trend_* 配置
-    :param symbol_of: 从信号 record 取查询用的完整交易对（full_symbol 优先于 base symbol）
-    """
-
-    async def provider(signal: Dict[str, Any]) -> str:
-        settings = settings_loader() or {}
-        if not bool(settings.get('signal_auto_trade_trend_filter_enabled', True)):
-            return 'neutral'
-        trend_filter = get_filter()
-        if trend_filter is None:
-            return 'neutral'
-        return await trend_filter.trend_of(symbol_of(signal))
-
-    return provider

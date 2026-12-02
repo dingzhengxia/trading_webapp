@@ -23,7 +23,7 @@ from .runtime import emit_signal  # noqa: F401  供外部统一导入
 from .scanner import SignalScanner, build_scan_config
 from .signal_store import SignalStore
 from .tracker import OutcomeTracker
-from .trend_filter import TrendFilter, make_trend_provider
+from .trend_filter import TrendFilter
 
 store = SignalStore()
 auto_trader: Optional[SignalAutoTrader] = None
@@ -83,11 +83,17 @@ _TREND_ATTACH_TIMEOUT = 8.0
 
 
 async def attach_daily_trend(signals: list) -> list:
-    """给信号列表就地补 `daily_trend` / `trend_ok`（纯展示用，不影响开仓决策）。
+    """给信号列表就地补趋势字段（纯展示用，不影响开仓决策）。
 
-    - `daily_trend`：'long' | 'short' | 'neutral'，与自动开仓第 2.5 道闸同一套日线判定；
-    - `trend_ok`：True=顺势（会开仓）、False=逆势（开仓闸会拦下）、None=不适用
-      （日线震荡/数据不足，或信号本身是 neutral）。
+    用户 2026-12-02 口径：趋势判断统一用「市场趋势」= 静态列表加权投票
+    （signals/market_trend.py）：
+
+    - `market_trend`：'long' | 'short' | 'neutral'，所有信号共享同一个值；
+    - `market_trend_ratio` / `market_trend_message`：趋势强度比率与人话文案；
+    - `daily_trend`：该信号币种自身的日线趋势（参考信息，保留展示）；
+    - `trend_ok`：True=顺势（自动开仓闸会放行）、False=逆势（会被拦下）、
+      None=不适用（市场趋势震荡/静态列表为空，或信号本身是 neutral）——
+      与自动开仓第 2.5 道闸同一口径（市场趋势）。
     - 任何一个 symbol 查询失败只让该 symbol 缺字段，绝不让接口报错。
     - 趋势是「展示的参考信息」，与 signal_auto_trade_enabled / trend_filter_enabled
       无关：自动开仓关着也照算，否则用户看不出哪些信号本来就开不了仓。
@@ -121,26 +127,36 @@ async def attach_daily_trend(signals: list) -> list:
         if isinstance(pair, tuple) and len(pair) == 2:
             trends[pair[0]] = pair[1]
 
+    # 市场趋势（静态列表加权）：异常/为空时降级 neutral，不影响信号本身
+    try:
+        from .market_trend import get_market_trend
+        market = await get_market_trend()
+    except Exception as e:  # noqa: BLE001 - 展示字段失败不影响信号列表
+        logger.warning(f"信号列表补市场趋势异常（跳过）: {e}")
+        market = {'trend': 'neutral', 'ratio': 0.0, 'message': ''}
+
     for symbol, group in by_symbol.items():
         trend = trends.get(symbol)
-        if not trend:
-            continue
         for s in group:
+            if trend:
+                s['daily_trend'] = trend
             direction = str(s.get('direction') or 'neutral').lower()
-            s['daily_trend'] = trend
-            s['trend_ok'] = (None if trend == 'neutral' or direction == 'neutral'
-                             else direction == trend)
+            s['market_trend'] = market['trend']
+            s['market_trend_ratio'] = market.get('ratio', 0.0)
+            s['market_trend_message'] = market.get('message', '')
+            s['trend_ok'] = (None if market['trend'] == 'neutral' or direction == 'neutral'
+                             else direction == market['trend'])
     return signals
 
 
 def _signal_trend_provider():
-    """自动开仓过滤链的日线趋势提供者（真实开仓与纸面跟踪共用同一判定）。"""
-    return make_trend_provider(
-        get_filter=_get_trend_filter,
-        settings_loader=load_settings,
-        # 信号 record 的 symbol 是 base（BTC），查日线 K 线必须用完整交易对
-        symbol_of=lambda s: str(s.get('full_symbol') or s.get('symbol') or ''),
-    )
+    """自动开仓过滤链的趋势提供者（真实开仓与纸面跟踪共用同一判定）。
+
+    用户 2026-12-02 口径：所有趋势判断统一用静态列表加权的「市场趋势」
+    （signals/market_trend.py），与信号自身的 symbol 无关。
+    """
+    from .market_trend import make_market_trend_provider
+    return make_market_trend_provider(load_settings)
 
 
 def _get_auto_trader() -> SignalAutoTrader:

@@ -103,17 +103,18 @@ class SignalAutoTrader:
         if direction == 'neutral' or direction not in allowed_directions:
             return {'action': 'skip', 'reason': f'方向 {direction} 不在允许列表'}
 
-        # 2.5 日线趋势过滤：日线空头趋势只开空、多头趋势只开多。
+        # 2.5 市场趋势过滤（静态列表加权投票，见 market_trend.py）：
+        # 市场空头趋势只开空、多头趋势只开多。
         # neutral（无数据/异常/未装配）放行；异常绝不阻塞开仓链路。
         if self._trend_provider is not None:
             try:
                 trend = await self._trend_provider(signal)
             except Exception as e:
-                logger.warning(f"{self._label} 日线趋势查询异常（放行）: {e}")
+                logger.warning(f"{self._label} 市场趋势查询异常（放行）: {e}")
                 trend = 'neutral'
             if trend in ('long', 'short') and direction != trend:
                 return {'action': 'skip',
-                        'reason': f'日线趋势{"多头" if trend == "long" else "空头"}，逆向 {direction} 信号不开仓'}
+                        'reason': f'市场趋势{"多头" if trend == "long" else "空头"}，逆向 {direction} 信号不开仓'}
 
         # 3. 策略白名单
         allowed_strategies = [str(s) for s in (settings.get('signal_auto_trade_strategies') or [])]

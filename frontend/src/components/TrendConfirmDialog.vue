@@ -1,7 +1,8 @@
 <!-- frontend/src/components/TrendConfirmDialog.vue -->
 <!-- 逆势开仓确认 / 冷静触发提示（全局，WS 事件驱动）。
-     逆势确认：后端 trend_guard 检出日线趋势与开仓方向相反 → 用户二次确认才放行；
-     冷静提示：连续逆势确认达到阈值后端自动打开冷静期 → 只读告知。 -->
+     逆势确认：后端 trend_guard 检出市场趋势（静态列表加权投票）与开仓方向相反
+     → 用户二次确认才放行；冷静提示：连续逆势确认达到阈值后端自动打开冷静期
+     → 只读告知。 -->
 <template>
   <!-- 逆势确认框 -->
   <v-dialog
@@ -31,7 +32,7 @@
                 你要{{ item.side_label || sideText(item.side) }}
               </span>
               <span :class="trendColor(item.trend_label)" class="text-caption">
-                日线{{ item.trend_label || '趋势未知' }}
+                {{ item.trend_label || '趋势未知' }}
               </span>
             </template>
           </v-list-item>
@@ -80,7 +81,9 @@ const sideColor = (side: string) =>
   side === 'buy' ? 'text-success' : 'text-error'
 const sideText = (side: string) =>
   side === 'buy' ? '做多' : '做空'
-// 日线趋势同口径：多头绿 / 空头红
+// 市场趋势同口径：多头绿 / 空头红（标签为「市场多头 / 市场空头」）
 const trendColor = (label?: string) =>
-  label === '多头' ? 'text-success' : label === '空头' ? 'text-error' : 'text-medium-emphasis'
+  label?.includes('多头') ? 'text-success'
+    : label?.includes('空头') ? 'text-error'
+      : 'text-medium-emphasis'
 </script>

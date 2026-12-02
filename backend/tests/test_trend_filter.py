@@ -14,8 +14,9 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core import database  # noqa: E402
+from app.signals import market_trend as mt  # noqa: E402
 from app.signals.auto_trader import SignalAutoTrader  # noqa: E402
-from app.signals.trend_filter import TrendFilter, make_trend_provider  # noqa: E402
+from app.signals.trend_filter import TrendFilter  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -25,6 +26,9 @@ def isolated_db(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "USER_SETTINGS_FILE", tmp_path / "u.json")
     monkeypatch.setattr(database, "COIN_LISTS_FILE", tmp_path / "c.json")
     database.init_db()
+    mt._RESULT_CACHE.clear()
+    yield
+    mt._RESULT_CACHE.clear()
 
 
 class _FakeMarketData:
@@ -152,7 +156,7 @@ def test_long_signal_blocked_in_downtrend():
     trader = _make_trader('short')
     result = asyncio.run(trader.on_signal(_signal('long')))
     assert result['action'] == 'skip'
-    assert '日线趋势' in result['reason']
+    assert '市场趋势' in result['reason']
 
 
 def test_short_signal_passes_in_downtrend():
@@ -184,18 +188,14 @@ def test_provider_exception_passes():
     assert result['action'] == 'open', result
 
 
-def test_filter_disabled_passes():
-    """开关关闭时 make_trend_provider 恒返回 neutral（放行），趋势判定短路。"""
-    class _MD(_FakeMarketData):
-        async def get_ohlcv(self, symbol, timeframe, limit=200):
-            return _ohlcv(_closes(rising=False))  # 市场是空头趋势
+def test_filter_disabled_passes(monkeypatch):
+    """开关关闭时 make_market_trend_provider 恒返回 neutral（放行），趋势判定短路。"""
+    async def must_not_call(exchange=None, symbols=None):
+        raise AssertionError('开关关闭时不应调用市场趋势判定')
 
-    tf = TrendFilter(_MD(), strategy_config=lambda: {'strategy_params': {'trend_ema_long': _TREND_PARAMS}})
-    provider = make_trend_provider(
-        get_filter=lambda: tf,
-        settings_loader=lambda: _settings(signal_auto_trade_trend_filter_enabled=False),
-        symbol_of=lambda s: s.get('full_symbol'),
-    )
+    monkeypatch.setattr(mt, 'get_market_trend', must_not_call)
+    provider = mt.make_market_trend_provider(
+        lambda: _settings(signal_auto_trade_trend_filter_enabled=False))
     trader = SignalAutoTrader(
         settings_loader=lambda: _settings(),
         position_provider=_positions,
@@ -218,27 +218,16 @@ def test_no_provider_passes():
 
 
 # ---------------------------------------------------------------- provider 装配
-def test_make_trend_provider_symbol_and_switch():
+def test_make_market_trend_provider(monkeypatch):
+    """真实开仓/纸面跟踪共用的 provider：恒返回市场趋势，与信号 symbol 无关。"""
     calls = []
 
-    class _MD(_FakeMarketData):
-        async def get_ohlcv(self, symbol, timeframe, limit=200):
-            calls.append(symbol)
-            return _ohlcv(_closes(rising=True))
+    async def fake(exchange=None, symbols=None):
+        calls.append(symbols)
+        return {'trend': 'long', 'ratio': 0.8, 'empty': False}
 
-    tf = TrendFilter(_MD(), strategy_config=lambda: {'strategy_params': {'trend_ema_long': _TREND_PARAMS}})
-    provider = make_trend_provider(
-        get_filter=lambda: tf,
-        settings_loader=lambda: {'signal_auto_trade_trend_filter_enabled': True},
-        symbol_of=lambda s: str(s.get('full_symbol') or s.get('symbol') or ''),
-    )
-    # full_symbol 优先于 base symbol
-    trend = asyncio.run(provider({'symbol': 'ETH', 'full_symbol': 'ETH/USDC:USDC'}))
-    assert trend == 'long' and calls == ['ETH/USDC:USDC']
-    # 开关关闭 → neutral 放行
-    provider_off = make_trend_provider(
-        get_filter=lambda: tf,
-        settings_loader=lambda: {'signal_auto_trade_trend_filter_enabled': False},
-        symbol_of=lambda s: s.get('full_symbol'),
-    )
-    assert asyncio.run(provider_off({'full_symbol': 'ETH/USDC:USDC'})) == 'neutral'
+    monkeypatch.setattr(mt, 'get_market_trend', fake)
+    provider = mt.make_market_trend_provider(lambda: {'signal_auto_trade_trend_filter_enabled': True})
+    # 与信号自身 symbol 无关：任意信号都返回同一个市场趋势
+    assert asyncio.run(provider({'symbol': 'ETH', 'full_symbol': 'ETH/USDC:USDC'})) == 'long'
+    assert asyncio.run(provider({'symbol': 'SOL'})) == 'long'

@@ -57,12 +57,14 @@ class TradingService:
         返回 False = 首次逆势且未确认：已广播 trend_confirm_required，调用方应立即中止任务。
         """
         try:
-            against = await screen_entries(exchange, entries)
+            screen = await screen_entries(exchange, entries)
+            against = screen.get('against') or []
+            market = screen.get('market')
             if against and not confirm:
-                await log_message(f"🧭 [逆势提示] {trend_guard.describe(against)}，"
+                await log_message(f"🧭 [逆势提示] {trend_guard.describe(against, market)}，"
                                   f"等待前端确认（request_id={request_id}）", "warning")
                 await ws_manager.broadcast({'type': 'trend_confirm_required',
-                                            'payload': trend_guard.warn_payload(request_id, against)})
+                                            'payload': trend_guard.warn_payload(request_id, against, market)})
                 return False
 
             # 用户已确认逆势（或全部顺势/中性）：计数（顺势清零），可能触发冷静期
@@ -335,7 +337,7 @@ class TradingService:
         pending_id = (pending_batch or {}).get('id')
 
         async with get_exchange_for_task() as exchange:
-            # 逆势开仓提示闸：日线趋势与开仓方向相反时，未确认则广播确认请求并中止
+            # 逆势开仓提示闸：市场趋势与开仓方向相反时，未确认则广播确认请求并中止
             if order_plan:
                 allowed = await self._trend_gate(config.get('request_id'),
                                                  [{'coin': it.get('coin'), 'side': it.get('side')}
@@ -458,7 +460,7 @@ class TradingService:
             tasks = build_manual_trade_tasks(items, positions, config, default_value=default_value)
             results: List[Dict[str, Any]] = []
 
-            # 逆势开仓提示闸：日线趋势与开仓方向相反时，未确认则广播确认请求并中止
+            # 逆势开仓提示闸：市场趋势与开仓方向相反时，未确认则广播确认请求并中止
             gate_entries = [{'coin': t.coin, 'side': t.side}
                             for t in tasks if t.side and not t.skip_reason]
             if gate_entries:
