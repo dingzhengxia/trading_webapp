@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 只对交易服务器的 IP 放行 HTTP 明文，其它域名一律要求 HTTPS -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">43.167.206.29</domain>
+    </domain-config>
+</network-security-config>
