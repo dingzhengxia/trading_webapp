@@ -18,13 +18,15 @@ from app.protection import trend_guard as tg  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def isolated_env(tmp_path, monkeypatch):
-    """settings 表与币种池缓存全部隔离到临时库。"""
+    """settings 表全部隔离到临时库；静态列表配 BTC/ETH（SOL 在列表外）。"""
     monkeypatch.setattr(database, "DB_PATH", tmp_path / "app.db")
     monkeypatch.setattr(database, "USER_SETTINGS_FILE", tmp_path / "u.json")
     monkeypatch.setattr(database, "COIN_LISTS_FILE", tmp_path / "c.json")
     database.init_db()
     monkeypatch.setattr(app_config, "_cached_settings", None)
-    monkeypatch.setattr(app_config, "AVAILABLE_COINS", ["BTC", "ETH"])
+    settings = app_config.load_settings()
+    settings['signal_scan_static_symbols'] = ['BTC', 'ETH']
+    app_config.save_settings(settings)
     yield
     monkeypatch.setattr(app_config, "_cached_settings", None)
 
@@ -62,13 +64,22 @@ def test_screen_flags_against_trend(monkeypatch):
     assert against[0]['trend_label'] == '空头'
 
 
-def test_screen_neutral_and_outside_pool_pass(monkeypatch):
-    _patch_trend(monkeypatch, {'SOL/USDT:USDT': 'short'})  # 池外币就算逆势也不查
+def test_screen_neutral_and_outside_scope_pass(monkeypatch):
+    _patch_trend(monkeypatch, {'SOL/USDT:USDT': 'short'})  # 静态列表外就算逆势也不查
     against = _run(tg.screen_entries(_FakeExchange(), [
-        {'coin': 'SOL', 'side': 'buy'},     # 池外 → 放行
+        {'coin': 'SOL', 'side': 'buy'},     # 列表外 → 放行
         {'coin': 'BTC', 'side': 'sell'},    # neutral → 放行
     ]))
     assert against == []
+
+
+def test_screen_empty_static_list_disables_check(monkeypatch):
+    # 静态列表为空 = 整体不检查
+    settings = app_config.load_settings()
+    settings['signal_scan_static_symbols'] = []
+    app_config.save_settings(settings)
+    _patch_trend(monkeypatch, {'BTC/USDC:USDC': 'short'})
+    assert _run(tg.screen_entries(_FakeExchange(), [{'coin': 'BTC', 'side': 'buy'}])) == []
 
 
 def test_screen_empty_when_in_cooldown(monkeypatch):

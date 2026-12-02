@@ -8,8 +8,9 @@
 - 趋势判定复用 signals.trend_filter 的日线三线 EMA——与自动开仓第 2.5 道
   闸、钉钉文案同一份实现，口径完全一致；结果带 30 分钟缓存，确认重发时
   第二次检查几乎免费。
-- 只作用于「手动/计划开仓」；信号自动开仓本来就有趋势过滤器硬拦截，
-  不存在"提示后坚持开"的语义，不接入本闸。
+- 检查范围只限 signal_scan_static_symbols（信号扫描静态列表，默认
+  BTC/ETH/BNB）；列表外的币不检查。只作用于「手动/计划开仓」；信号自动
+  开仓本来就有趋势过滤器硬拦截，不存在"提示后坚持开"的语义，不接入本闸。
 - 连续逆势计数：一次批量开仓（无论几个币）算一次操作，与冷静期的
   「操作」口径一致；本次全部顺势/中性则清零；用户取消不计数
   （取消时根本不会走到执行任务）。
@@ -70,8 +71,9 @@ def _against_item(coin: str, full_symbol: str, side: str, trend: str) -> Dict[st
 async def screen_entries(exchange: Any, entries: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """批量检查开仓方向 vs 日线趋势，返回逆势项列表。
 
-    检查范围只限「静态币种池」内的币（用户 2026-12-02 口径）：池外币
-    （临时手动输入等）不做趋势判断，直接放行。
+    检查范围只限「信号扫描静态列表」signal_scan_static_symbols
+    （用户 2026-12-02 口径：静态列表里配了哪些币就只查哪些，默认 BTC/ETH/BNB）；
+    列表外的币不做趋势判断，直接放行；列表为空 = 功能整体不检查。
 
     :param exchange: 任意 ccxt 实例（只用于把基础币种解析成完整交易对）
     :param entries: [{'coin': 'BTC', 'side': 'buy'}]；skip（side 为空）的项由调用方过滤
@@ -88,9 +90,11 @@ async def screen_entries(exchange: Any, entries: Sequence[Dict[str, Any]]) -> Li
         if not entries:
             return []
 
-        # 静态币种池（函数内 import 拿内存最新值；池外币不检查）
-        from ..config.config import AVAILABLE_COINS
-        pool = {str(c or '').strip().upper() for c in (AVAILABLE_COINS or [])}
+        # 静态列表（与信号扫描实时推送同一份配置），列表外币种不检查
+        scope = {str(c or '').strip().upper()
+                 for c in (settings.get('signal_scan_static_symbols') or [])}
+        if not scope:
+            return []
 
         from ..logic.utils import resolve_symbol_details
 
@@ -100,8 +104,8 @@ async def screen_entries(exchange: Any, entries: Sequence[Dict[str, Any]]) -> Li
             side = str(entry.get('side') or '').strip().lower()
             if not coin or side not in SIDE_LABEL:
                 continue
-            if pool and coin not in pool:
-                continue  # 池外币：不做逆势判断（用户口径）
+            if coin not in scope:
+                continue  # 静态列表外：不做逆势判断（用户口径）
             full_symbol, _quote = resolve_symbol_details(exchange, coin)
             if not full_symbol:
                 continue  # 解析不出交易对：交给下单链路自己报错
