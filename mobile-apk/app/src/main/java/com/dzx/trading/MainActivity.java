@@ -2,8 +2,14 @@ package com.dzx.trading;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DownloadManager;
+import android.database.Cursor;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.widget.Toast;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -17,8 +23,13 @@ import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * 交易终端 WebView 壳。
@@ -76,6 +87,121 @@ public class MainActivity extends Activity {
         } else {
             webView.loadUrl(hasBundledAssets() ? "http://" + LOCAL_HOST + "/web/index.html" : REMOTE_URL);
         }
+
+        scheduleUpdateCheck();
+    }
+
+    // ============ 自动更新：检查 GitHub 最新 Release，下载 APK 并拉起安装 ============
+
+    private static final String UPDATE_API =
+            "https://api.github.com/repos/dingzhengxia/trading_webapp/releases/latest";
+
+    private void scheduleUpdateCheck() {
+        new Thread(() -> {
+            try {
+                String[] latest = fetchLatestRelease();   // {tag, apkUrl}
+                if (latest == null) return;
+                if (compareVersions(latest[0], BuildConfig.VERSION_NAME) <= 0) return;  // 已是最新
+                runOnUiThread(() -> showUpdateDialog(latest[0], latest[1]));
+            } catch (Exception ignored) {
+                // 检查失败静默忽略：网络不通 / GitHub 不可达都不影响正常使用
+            }
+        }, "update-check").start();
+    }
+
+    /** 返回 {tag, apkUrl}，拿不到返回 null */
+    private String[] fetchLatestRelease() throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(UPDATE_API).openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestProperty("Accept", "application/vnd.github+json");
+        conn.setRequestProperty("User-Agent", "trading-terminal-app");
+        if (conn.getResponseCode() != 200) return null;
+        JSONObject obj = new JSONObject(readAll(conn.getInputStream()));
+        String tag = obj.optString("tag_name", "");
+        JSONArray assets = obj.optJSONArray("assets");
+        String apkUrl = null;
+        for (int i = 0; assets != null && i < assets.length(); i++) {
+            JSONObject a = assets.getJSONObject(i);
+            if (a.optString("name", "").endsWith(".apk")) {
+                apkUrl = a.optString("browser_download_url", null);
+                break;
+            }
+        }
+        if (tag.isEmpty() || apkUrl == null) return null;
+        return new String[]{tag, apkUrl};
+    }
+
+    private static String readAll(InputStream in) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        in.close();
+        return out.toString("UTF-8");
+    }
+
+    /** 比较版本号（v1.2 vs 1.2），>0 表示 remote 更新 */
+    private static int compareVersions(String remoteTag, String localVersion) {
+        String[] r = remoteTag.replaceFirst("^v", "").split("\\.");
+        String[] l = localVersion.split("\\.");
+        for (int i = 0; i < Math.max(r.length, l.length); i++) {
+            int a = i < r.length ? Integer.parseInt(r[i].trim()) : 0;
+            int b = i < l.length ? Integer.parseInt(l[i].trim()) : 0;
+            if (a != b) return a - b;
+        }
+        return 0;
+    }
+
+    private void showUpdateDialog(String tag, String apkUrl) {
+        new AlertDialog.Builder(this)
+                .setTitle("发现新版本 " + tag)
+                .setMessage("当前版本 " + BuildConfig.VERSION_NAME + "，是否立即下载并安装新版本？\n（从 GitHub 下载，国内网络可能较慢）")
+                .setPositiveButton("立即更新", (d, w) -> downloadAndInstall(apkUrl))
+                .setNegativeButton("暂不", null)
+                .show();
+    }
+
+    private void downloadAndInstall(String apkUrl) {
+        Toast.makeText(this, "开始下载新版本，完成后自动拉起安装", Toast.LENGTH_LONG).show();
+        new Thread(() -> {
+            try {
+                DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+                DownloadManager.Request req = new DownloadManager.Request(Uri.parse(apkUrl));
+                req.setTitle("交易终端更新包");
+                req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "trading-terminal-update.apk");
+                long id = dm.enqueue(req);
+                for (int i = 0; i < 600; i++) {          // 轮询等待完成，最多 10 分钟
+                    Thread.sleep(1000);
+                    Cursor c = dm.query(new DownloadManager.Query().setFilterById(id));
+                    int status = DownloadManager.STATUS_FAILED;
+                    if (c != null) {
+                        if (c.moveToFirst()) status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                        c.close();
+                    }
+                    if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                        openInstaller(dm.getUriForDownloadedFile(id));
+                        return;
+                    }
+                    if (status == DownloadManager.STATUS_FAILED) break;
+                }
+                toastOnUiThread("下载未完成，请稍后重试或到项目 Releases 页手动下载");
+            } catch (Exception e) {
+                toastOnUiThread("自动更新失败：" + e.getMessage());
+            }
+        }, "update-download").start();
+    }
+
+    private void openInstaller(Uri apkUri) {
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(intent);
+    }
+
+    private void toastOnUiThread(String msg) {
+        runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
     }
 
     /** assets/web/index.html 是否存在（旧 APK 或没打进前端产物时回退远程） */
