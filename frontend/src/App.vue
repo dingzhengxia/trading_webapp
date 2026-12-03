@@ -97,6 +97,37 @@
       </v-container>
     </v-main>
 
+    <!-- 全局固定操作条：开仓 / 一键平仓在所有页面固定最下方（2026-12-03 用户要求）。
+         「开仓」跳回交易页并打开开仓设置抽屉；一键平仓弹全局平仓确认。 -->
+    <AppDockFooter>
+      <v-btn
+        variant="flat"
+        color="primary"
+        prepend-icon="mdi-tune-vertical"
+        height="44"
+        min-width="168"
+        class="dock-btn"
+        @click="openTradingConfig"
+      >
+        开仓
+      </v-btn>
+      <HelpTip class="d-none d-sm-inline-flex" :text="HELP.trading.btnOpenDock" />
+
+      <v-btn
+        variant="outlined"
+        color="error"
+        prepend-icon="mdi-close-circle-multiple"
+        height="44"
+        min-width="168"
+        class="dock-btn"
+        :disabled="uiStore.isRunning || positionStore.positions.length === 0"
+        @click="uiStore.openCloseDialog({ type: 'by_side', side: 'all' })"
+      >
+        一键平仓
+      </v-btn>
+      <HelpTip class="d-none d-sm-inline-flex" :text="HELP.position.closeAllPositionsBtn" />
+    </AppDockFooter>
+
     <!-- 手机底部 Tab 栏：「更多」打开的就是上面这个抽屉 -->
     <BottomTabBar @open-more="drawer = true" />
 
@@ -114,15 +145,19 @@
 
 <script setup lang="ts">
 import { onMounted, ref, watch, computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useDisplay, useTheme } from 'vuetify'
 import { useUiStore } from '@/stores/uiStore'
+import { usePositionStore } from '@/stores/positionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useAuthStore } from '@/stores/authStore'
 import websocketService from '@/services/websocket'
 import { primaryNav, secondaryNav } from '@/config/nav'
 import type { NavItem } from '@/config/nav'
+import { HELP } from '@/config/help'
 import BottomTabBar from '@/components/BottomTabBar.vue'
+import AppDockFooter from '@/components/AppDockFooter.vue'
+import HelpTip from '@/components/HelpTip.vue'
 
 // 导入所有全局组件
 import LogDrawer from '@/components/LogDrawer.vue'
@@ -138,6 +173,14 @@ import AppSnackbar from '@/components/AppSnackbar.vue'
 const uiStore = useUiStore()
 const settingsStore = useSettingsStore()
 const authStore = useAuthStore()
+const positionStore = usePositionStore()
+const router = useRouter()
+
+// 全局底栏「开仓」：切到交易页并打开开仓设置抽屉（抽屉本体在 TradingView）
+const openTradingConfig = () => {
+  uiStore.tradingConfigOpen = true
+  if (currentRoute.path !== '/trading') void router.push('/trading')
+}
 
 // Vuetify 响应式和主题相关的 hooks
 const { mdAndUp } = useDisplay()

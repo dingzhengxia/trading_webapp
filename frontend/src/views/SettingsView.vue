@@ -273,22 +273,23 @@
               </v-card-text>
             </v-window-item>
           </v-window>
+
+          <!-- 保存动作进内容区：全局底栏（App.vue）已被开仓/一键平仓占用，
+               设置页不再叠加第二个底栏。改动本身走草稿自动保存，这里只是兜底。 -->
+          <div class="d-flex align-center ga-2 px-4 pb-4">
+            <v-btn color="success" variant="tonal" :loading="saving" @click="persistNow">
+              <v-icon left>mdi-content-save</v-icon>
+              立即保存
+            </v-btn>
+            <HelpTip :text="HELP.settings.saveBtn" />
+            <span v-if="lastSavedAt" class="text-caption text-medium-emphasis">
+              已自动保存 {{ formatClockTime(lastSavedAt) }}
+            </span>
+          </div>
         </v-card>
       </v-col>
     </v-row>
   </div>
-
-  <!-- 固定悬浮底栏（共享组件）：改动自动保存，这里保留「立即保存」 -->
-  <AppDockFooter>
-    <span v-if="lastSavedAt" class="text-caption text-medium-emphasis mr-2">
-      已自动保存 {{ formatClockTime(lastSavedAt) }}
-    </span>
-    <v-btn color="success" variant="tonal" :loading="saving" @click="persistNow">
-      <v-icon left>mdi-content-save</v-icon>
-      立即保存
-    </v-btn>
-    <HelpTip :text="HELP.settings.saveBtn" />
-  </AppDockFooter>
 </template>
 
 <script setup lang="ts">
@@ -298,7 +299,6 @@ import { useSnackbarStore } from '@/stores/snackbar'
 import { useDraftSettings } from '@/composables/useDraftSettings'
 import { formatClockTime } from '@/utils/format'
 import CoinPoolsManager from '@/components/CoinPoolsManager.vue'
-import AppDockFooter from '@/components/AppDockFooter.vue'
 import PageSkeleton from '@/components/PageSkeleton.vue'
 import SectionHeader from '@/components/SectionHeader.vue'
 import NumberField from '@/components/NumberField.vue'

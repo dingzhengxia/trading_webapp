@@ -72,40 +72,8 @@
     </v-row>
   </div>
 
-  <!-- 固定操作条：全页只有一个入口。运行中也保持可点 ——
-       用户需要能进去看配置，真正该禁用的是抽屉里的动作按钮。 -->
-  <AppDockFooter>
-    <v-btn
-      ref="openConfigBtn"
-      variant="flat"
-      color="primary"
-      prepend-icon="mdi-tune-vertical"
-      height="44"
-      min-width="168"
-      class="dock-btn"
-      @click="openConfig"
-    >
-      开仓
-    </v-btn>
-    <HelpTip class="d-none d-sm-inline-flex" :text="HELP.trading.btnOpenDock" />
-
-    <!-- 一键全平：与「开仓」并列，多空两张表各平本方向，这里一次平掉全部 -->
-    <v-btn
-      variant="outlined"
-      color="error"
-      prepend-icon="mdi-close-circle-multiple"
-      height="44"
-      min-width="168"
-      class="dock-btn"
-      :disabled="uiStore.isRunning || positionStore.positions.length === 0"
-      @click="handleCloseAllPositions"
-    >
-      一键平仓
-    </v-btn>
-    <HelpTip class="d-none d-sm-inline-flex" :text="HELP.position.closeAllPositionsBtn" />
-  </AppDockFooter>
-
-  <!-- 共享参数抽屉（与信号页复用同一个 ConfigDrawer，禁止各写一套） -->
+  <!-- 共享参数抽屉（与信号页复用同一个 ConfigDrawer，禁止各写一套）。
+       开仓/一键平仓按钮已移到 App.vue 全局底栏，所有页面固定最下方。 -->
   <ConfigDrawer v-model="configOpen" title="开仓设置" icon="mdi-tune-vertical" :tabs="configTabs">
     <template #general>
       <ControlPanel section="general" />
@@ -187,7 +155,6 @@ import ControlPanel from '@/components/ControlPanel.vue'
 import PositionsTable from '@/components/PositionsTable.vue'
 import PnlSummary from '@/components/PnlSummary.vue'
 import OpenHistoryPanel from '@/components/OpenHistoryPanel.vue'
-import AppDockFooter from '@/components/AppDockFooter.vue'
 import ConfigDrawer from '@/components/ConfigDrawer.vue'
 import HelpTip from '@/components/HelpTip.vue'
 import { HELP } from '@/config/help'
@@ -209,24 +176,26 @@ const positionStore = usePositionStore()
 const pull = usePullToRefresh(ref<HTMLElement | null>(null), () => positionStore.fetchPositions())
 const settingsStore = useSettingsStore()
 
-// 多空两张表的按钮只平本方向；这里用 side='all' 一次平掉全部（后端与弹窗均已支持）
-const handleCloseAllPositions = () => {
-  uiStore.openCloseDialog({ type: 'by_side', side: 'all' })
-}
 // 动作区摘要读草稿：刚改的币种/金额立刻反映在摘要里，不用等防抖保存回写 store。
 // 注意 commitDraft 与 ControlPanel 是同一份模块级单例，动作与表单不会互相打架。
 const { draft, hydrated, isDirty, lastSavedAt, commitDraft } = useDraftSettings()
 
-const configOpen = ref(false)
-const isGeneratingPlan = ref(false)
-/** 动作进行中（保存草稿 + 提交任务）：两个动作按钮共用，防连点重复提交 */
-const submitting = ref(false)
-/** dock 上的「开仓」按钮：抽屉关闭后把焦点还回去（键盘用户不丢位置） */
-const openConfigBtn = ref<InstanceType<typeof VBtn> | null>(null)
-
+const configOpen = computed({
+  // 抽屉开关放到全局 store：App.vue 全局底栏的「开仓」在任意页面都能打开它
+  get: () => uiStore.tradingConfigOpen,
+  set: (value: boolean) => {
+    uiStore.tradingConfigOpen = value
+  },
+})
+/** 未配置提示横幅用的入口（等价于直接置全局状态） */
 const openConfig = () => {
   configOpen.value = true
 }
+const isGeneratingPlan = ref(false)
+/** 动作进行中（保存草稿 + 提交任务）：两个动作按钮共用，防连点重复提交 */
+const submitting = ref(false)
+/** 抽屉关闭后把焦点还回去（键盘用户不丢位置）；占位保留避免 ref 悬空 */
+const openConfigBtn = ref<InstanceType<typeof VBtn> | null>(null)
 
 // ---- 抽屉动作区：摘要 ----
 const longCount = computed(() =>

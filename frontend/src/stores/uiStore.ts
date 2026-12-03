@@ -55,6 +55,9 @@ export const useUiStore = defineStore('ui', () => {
   const trendConfirm = ref<TrendConfirmState | null>(null)
   const trendNotice = ref('')
 
+  // --- 全局开仓设置抽屉：底栏「开仓」按钮在任意页面都能打开它（App.vue 全局底栏） ---
+  const tradingConfigOpen = ref(false)
+
   // request_id → 原始请求信息：用户确认逆势后按原样重发（加 confirm_against_trend）
   const pendingPayloads = new Map<
     string,
@@ -220,6 +223,11 @@ export const useUiStore = defineStore('ui', () => {
       } else {
         isRunning.value = false
         statusMessage.value = '准备就绪'
+        // 后端已无任务：必须把可能卡住的进度条一并收掉。
+        // 之前只重置 isRunning，进度条 show 残留为 true —— 任务结束事件若在
+        // WS 断线期间错过，重连对账后进度条永远消失不了（只有杀进程重载 JS 才行）。
+        progress.value.show = false
+        progress.value.is_final = false
       }
     } catch (error) {
       console.error('Initial status check failed:', error)
@@ -304,6 +312,7 @@ export const useUiStore = defineStore('ui', () => {
     showWeightDialog,
     trendConfirm,
     trendNotice,
+    tradingConfigOpen,
     openTrendConfirm,
     confirmTrend,
     dismissTrend,
