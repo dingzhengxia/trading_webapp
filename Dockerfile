@@ -9,6 +9,9 @@ COPY frontend/package*.json ./
 RUN npm install
 COPY frontend/ ./
 RUN npm run build
+# APK 热更包：必须是 apk 模式（hash 路由 + .env.apk 的绝对 API 地址），
+# 不能用上面的网页版（history 路由 + 相对 API 在本地域名下会全废）
+RUN npm run build:apk-hot
 
 # =================================================================
 # STAGE 2: Final Production Image
@@ -37,6 +40,7 @@ COPY backend/ ./backend
 # --- 核心修改在这里：修复 --from 的语法 ---
 # 将 --from-frontend-builder 改为 --from=frontend-builder
 COPY --from=frontend-builder /app/frontend/dist ./backend/app/frontend_dist
+COPY --from=frontend-builder /app/frontend/dist-apk ./backend/app/frontend_dist_apk
 # --- 修改结束 ---
 
 WORKDIR /app/backend

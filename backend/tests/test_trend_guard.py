@@ -124,7 +124,9 @@ def test_note_confirmed_counts_and_triggers():
     r2 = tg.note_confirmed(True)
     assert r2['streak'] == 2 and not r2['triggered']
     r3 = tg.note_confirmed(True)
-    assert r3['triggered'] and r3['streak'] == 3
+    assert r3['streak'] == 3 and not r3['triggered']   # 第 3 次仍放行（用户口径：超过 3 次才触发）
+    r4 = tg.note_confirmed(True)
+    assert r4['triggered'] and r4['streak'] == 4
     # 触发后：冷静开关打开、计数清零
     settings = app_config.load_settings()
     assert bool(settings['trade_cooldown_enabled'])
@@ -151,9 +153,8 @@ def test_note_confirmed_neutral_open_also_resets():
 
 
 def test_triggered_cooldown_blocks_entries(monkeypatch):
-    tg.note_confirmed(True)
-    tg.note_confirmed(True)
-    tg.note_confirmed(True)
+    for _ in range(tg.DEFAULT_MAX_STREAK + 1):   # 超过 3 次才触发
+        tg.note_confirmed(True)
     # 冷静中 screen 直接放行空结果（让冷静闸去拒绝）
     assert _run(tg.screen_entries(_FakeExchange(), [{'coin': 'BTC', 'side': 'buy'}])) == \
         {'against': [], 'market': None}

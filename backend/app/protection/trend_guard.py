@@ -138,22 +138,24 @@ def note_confirmed(has_against: bool) -> Dict[str, Any]:
                 'message': ''}
 
     streak += 1
-    if streak >= threshold:
+    # 用户口径（2026-12-03 更正）：「超过 3 次」才触发——第 3 次仍放行，
+    # 第 4 次（streak > threshold）才自动进冷静期。
+    if streak > threshold:
         from .trade_cooldown import open_cooldown
         settings['trend_against_streak'] = 0
         state = open_cooldown('auto', minutes, settings)  # 内部会把整个 settings 落库
         logger.warning(
-            f'🧭 已连续 {threshold} 次确认逆势开仓，自动进入冷静期 {minutes} 分钟'
+            f'🧭 已连续 {streak} 次确认逆势开仓（超过 {threshold} 次），自动进入冷静期 {minutes} 分钟'
             f'（至 {state["until"].isoformat() if state.get("until") else "?"}）')
-        return {'triggered': True, 'streak': threshold, 'max': threshold, 'minutes': minutes,
-                'message': f'已连续 {threshold} 次逆势开仓，自动进入冷静期 {minutes} 分钟，'
+        return {'triggered': True, 'streak': streak, 'max': threshold, 'minutes': minutes,
+                'message': f'已连续 {streak} 次逆势开仓（超过 {threshold} 次），自动进入冷静期 {minutes} 分钟，'
                            f'期间拒绝开新仓。'}
 
     settings['trend_against_streak'] = streak
     _save(settings)
     return {'triggered': False, 'streak': streak, 'max': threshold, 'minutes': minutes,
             'message': f'本次为逆势开仓（第 {streak}/{threshold} 次），'
-                       f'达到 {threshold} 次将自动进入冷静期'}
+                       f'超过 {threshold} 次将自动进入冷静期'}
 
 
 def warn_payload(request_id: Optional[str], against: Sequence[Dict[str, Any]],
@@ -171,7 +173,7 @@ def warn_payload(request_id: Optional[str], against: Sequence[Dict[str, Any]],
         'market_trend': (market or {}).get('trend'),
         'market_ratio': (market or {}).get('ratio'),
         'message': f'{describe(against, market)}。'
-                   f'继续开仓请确认；累计确认逆势开仓 {threshold} 次将自动进入冷静期。',
+                   f'继续开仓请确认；逆势开仓超过 {threshold} 次（第 {threshold + 1} 次起）将自动进入冷静期。',
         'streak': streak,
         'max': threshold,
     }

@@ -17,7 +17,8 @@
     "type-check": "vue-tsc --build",
     "lint": "eslint . --fix",
     "format": "prettier --write src/",
-    "build:apk": "npx vue-tsc --build --force && npx vite build --mode apk --outDir ../mobile-apk/app/src/main/assets/web --emptyOutDir"
+    "build:apk": "npx vue-tsc --build --force && npx vite build --mode apk --outDir ../mobile-apk/app/src/main/assets/web --emptyOutDir",
+    "build:apk-hot": "npx vite build --mode apk --outDir dist-apk --emptyOutDir"
   },
   "dependencies": {
     "@mdi/font": "^7.4.47",

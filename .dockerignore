@@ -8,6 +8,8 @@
 .env
 .env.*
 !.env.example
+# APK 热更包构建需要 apk 模式的 API 地址（hash 路由 + 绝对 API base）
+!frontend/.env.apk
 
 # 本地运行态数据
 data/

@@ -39,7 +39,7 @@
         </v-list>
         <p class="text-caption text-medium-emphasis">
           当前已确认逆势开仓 {{ uiStore.trendConfirm.streak }}/{{ uiStore.trendConfirm.max }} 次，
-          累计 {{ uiStore.trendConfirm.max }} 次将自动进入冷静期。
+          超过 {{ uiStore.trendConfirm.max }} 次将自动进入冷静期。
         </p>
       </v-card-text>
       <v-card-actions>

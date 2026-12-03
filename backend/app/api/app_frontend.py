@@ -5,8 +5,12 @@
 改一个前端文件就要重新打包发布 APK。本模块提供「整包热更新」服务端：
 
 - GET /api/app-frontend/version  → {"version": <指纹>, "size": <字节>}
-  指纹 = frontend_dist 全部文件的 (相对路径, size, mtime_ns) 组合哈希。
+  指纹 = frontend_dist_apk 全部文件的 (相对路径, size, mtime_ns) 组合哈希。
   deploy.sh 重建容器后 dist 变化 → 指纹自动变化，无需手动维护版本号。
+
+⚠️ 必须供 apk 模式构建（Dockerfile 的 npm run build:apk-hot）：hash 路由 +
+.env.apk 的绝对 API 地址。网页版 dist（history 路由 + 相对 API）在 APK
+本地域名 appassets.local 下会路由错乱、API 全废（2026-12-03 线上事故）。
 - GET /api/app-frontend/download → 前端整包 zip（按 dist 相对路径打包）
 
 zip 首次请求时生成并缓存到 dist 同级目录，指纹不变则复用。
@@ -28,8 +32,8 @@ from loguru import logger
 
 router = APIRouter(prefix="/api/app-frontend", tags=["AppFrontend"])
 
-# 与 main.py STATIC_FILES_DIR 一致：backend/app/frontend_dist（模块级便于测试 patch）
-_DIST_DIR = Path(__file__).resolve().parent.parent / "frontend_dist"
+# APK 热更专用包：backend/app/frontend_dist_apk（apk 模式构建，不能用网页版）
+_DIST_DIR = Path(__file__).resolve().parent.parent / "frontend_dist_apk"
 
 _LOCK = threading.Lock()
 # {"version": 指纹, "path": zip 绝对路径} —— 进程内缓存，指纹变了重新打包
@@ -69,7 +73,7 @@ def _ensure_package(dist: Path, version: str) -> Path:
 def frontend_version():
     dist = _DIST_DIR
     if not dist.is_dir():
-        raise HTTPException(status_code=404, detail="frontend_dist 不存在（非 Docker 部署且未构建前端）")
+        raise HTTPException(status_code=404, detail="frontend_dist_apk 不存在（未构建 apk 模式前端）")
     try:
         version = _fingerprint(dist)
         zip_path = _ensure_package(dist, version)
@@ -83,7 +87,7 @@ def frontend_version():
 def frontend_download():
     dist = _DIST_DIR
     if not dist.is_dir():
-        raise HTTPException(status_code=404, detail="frontend_dist 不存在")
+        raise HTTPException(status_code=404, detail="frontend_dist_apk 不存在")
     try:
         zip_path = _ensure_package(dist, _fingerprint(dist))
     except Exception as e:
