@@ -67,7 +67,7 @@
           <SmartSelect
             :model-value="sortedLongPool"
             :items="availableForLongPool"
-            label="从总池中选择做多备选币种（可搜索）"
+            label="从总池中选择做多备选币种（可与做空池重叠）"
             :help="HELP.settings.longPool"
             multiple
             clearable
@@ -101,7 +101,7 @@
           <SmartSelect
             :model-value="sortedShortPool"
             :items="availableForShortPool"
-            label="从总池中选择做空备选币种（可搜索）"
+            label="从总池中选择做空备选币种（可与做多池重叠）"
             :help="HELP.settings.shortPool"
             multiple
             clearable
@@ -159,15 +159,11 @@ const savePoolsDebounced = debounce(() => {
 const allAvailableCoins = computed(() => [...new Set(settingsStore.availableCoins)].sort())
 const mapToSelectItems = (coins: string[]) => coins.map((coin) => ({ title: coin, value: coin }))
 
-const availableForLongPool = computed(() => {
-  const shortSet = new Set(settingsStore.availableShortCoins)
-  return mapToSelectItems(allAvailableCoins.value.filter((coin) => !shortSet.has(coin)))
-})
+// 多/空池允许重叠（2026-12-03 用户口径）：同一个币可以同时出现在做多池和做空池
+// （趋势反转时同币双向都有备选），两边的候选都直接给总池全部，不再互相排除。
+const availableForLongPool = computed(() => mapToSelectItems(allAvailableCoins.value))
 
-const availableForShortPool = computed(() => {
-  const longSet = new Set(settingsStore.availableLongCoins)
-  return mapToSelectItems(allAvailableCoins.value.filter((coin) => !longSet.has(coin)))
-})
+const availableForShortPool = computed(() => mapToSelectItems(allAvailableCoins.value))
 
 // SmartSelect 回写（多选）：唯一的池子写入口 —— 保持池子为有序字符串数组，
 // 数量缩回阈值以内时收起展开态，并触发防抖自动保存。
