@@ -89,8 +89,10 @@
 
     <!-- xs：卡片化 -->
     <div v-if="isXs" class="pa-2 d-flex flex-column ga-2">
+      <!-- 空态不随 loading 消失（v-if 带上 !loading 会让刷新瞬间区域塌缩、
+           整页变矮把下方「开仓记录」顶上来再弹回，视觉上一闪而过） -->
       <EmptyState
-        v-if="positions.length === 0 && !loading"
+        v-if="positions.length === 0"
         icon="mdi-chart-line-variant"
         title="无持仓数据"
       />
