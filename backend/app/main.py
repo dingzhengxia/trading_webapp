@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import positions, protection, rebalance, reports, settings, signals, trading
+from .api import app_frontend, positions, protection, rebalance, reports, settings, signals, trading
 from .api import status as status_router  # status 模块与 fastapi.status 避免命名冲突
 from .core import database
 from .core.exchange_manager import close_shared_exchange
@@ -100,6 +100,7 @@ app.include_router(status_router.router)
 app.include_router(signals.router)
 app.include_router(protection.router)
 app.include_router(reports.router)
+app.include_router(app_frontend.router)   # APK 前端热更新（公开静态产物，无鉴权）
 
 
 @app.websocket("/ws")

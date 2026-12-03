@@ -22,13 +22,18 @@ import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -36,18 +41,31 @@ import org.json.JSONObject;
 /**
  * 交易终端 WebView 壳。
  *
- * 前端页面（JS/CSS/字体等静态资源）打包在 APK assets/web/ 里，通过自定义域
- * http://appassets.local 本地加载——打开应用不用重新下载前端，秒开。
- * API / WebSocket 等业务请求仍连交易服务器（前端 VITE_API_BASE 指定）。
+ * 前端页面（JS/CSS/字体等静态资源）的加载优先级（2026-12-03 热更新机制）：
+ * 1. 内部存储缓存目录（webcache/）——上次热更下载的新版前端，零网络延迟；
+ * 2. APK assets/web/——内置兜底（首次安装 / 热更失败时）；
+ * 3. 远程服务器页面——本地缓存与内置资源都不可用时。
  *
- * 服务器地址变了：改 frontend/.env.apk 的 VITE_API_BASE，重新 build:apk + 打包。
+ * 启动后后台静默检查服务器前端版本指纹，有新版自动下载整包 zip 解压到
+ * 缓存目录，下次启动生效——改前端只需服务器重新部署，不用重新打包 APK。
+ * APK 自身仍走 GitHub Release 更新（改原生代码 / 图标时才需要）。
+ *
+ * API / WebSocket 等业务请求仍连交易服务器（前端 VITE_API_BASE 指定）。
  */
 public class MainActivity extends Activity {
 
     /** 本地域：只拦截这个 host 的请求，其余（API/WS）原样放行到网络 */
     private static final String LOCAL_HOST = "appassets.local";
+    /** 服务器地址（热更检查/下载与此处 REMOTE_URL 保持同一来源） */
+    private static final String SERVER_BASE = "http://43.167.206.29:8000";
     /** 服务器不可达时的兜底入口（服务器上部署的同一套前端） */
-    private static final String REMOTE_URL = "http://43.167.206.29:8000/trading";
+    private static final String REMOTE_URL = SERVER_BASE + "/trading";
+    /** 前端热更：版本指纹与整包 zip 端点（见 backend/app/api/app_frontend.py） */
+    private static final String FE_VERSION_URL = SERVER_BASE + "/api/app-frontend/version";
+    private static final String FE_DOWNLOAD_URL = SERVER_BASE + "/api/app-frontend/download";
+    /** 热更缓存目录（files/webcache/）与版本记录文件（files/webcache_version.txt） */
+    private static final String FE_CACHE_DIR = "webcache";
+    private static final String FE_VERSION_FILE = "webcache_version.txt";
 
     private WebView webView;
     private ProgressBar progressBar;
@@ -91,6 +109,7 @@ public class MainActivity extends Activity {
         }
 
         scheduleUpdateCheck();
+        scheduleFrontendSync();
     }
 
     // ============ 自动更新：检查 GitHub 最新 Release，下载 APK 并拉起安装 ============
@@ -226,6 +245,117 @@ public class MainActivity extends Activity {
         }, "update-download").start();
     }
 
+    // ============ 前端热更新：对比服务器指纹，静默下载整包到本地缓存 ============
+    // 平时永远本地加载（零网络延迟）；改前端只需服务器重新部署，App 下次启动生效。
+
+    private void scheduleFrontendSync() {
+        new Thread(() -> {
+            try {
+                String local = readLocalFeVersion();
+                JSONObject v = fetchJson(FE_VERSION_URL);
+                String remote = v == null ? "" : v.optString("version", "");
+                if (remote.isEmpty()) return;
+                if (remote.equals(local)) return;   // 已是最新
+                downloadAndApplyFrontend(remote);
+            } catch (Exception ignored) {
+                // 热更检查失败静默忽略：服务器不可达 / 非新部署都不影响正常使用
+            }
+        }, "frontend-sync").start();
+    }
+
+    private JSONObject fetchJson(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(8000);
+        conn.setRequestProperty("User-Agent", "trading-terminal-app");
+        if (conn.getResponseCode() != 200) return null;
+        return new JSONObject(readAll(conn.getInputStream()));
+    }
+
+    private String readLocalFeVersion() {
+        try (FileInputStream in = openFileInput(FE_VERSION_FILE)) {
+            return readAll(in).trim();
+        } catch (IOException e) {
+            return "";   // 尚无热更记录 → 首次必然下载
+        }
+    }
+
+    private void writeLocalFeVersion(String version) throws IOException {
+        try (FileOutputStream out = openFileOutput(FE_VERSION_FILE, MODE_PRIVATE)) {
+            out.write(version.getBytes("UTF-8"));
+        }
+    }
+
+    /** 下载 zip → 校验解压（防 zip slip）→ 原子替换缓存目录 → 记录版本。下次启动生效。 */
+    private void downloadAndApplyFrontend(String version) throws Exception {
+        File zipFile = new File(getCacheDir(), "frontend_update.zip");
+        HttpURLConnection conn = (HttpURLConnection) new URL(FE_DOWNLOAD_URL).openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(15000);
+        conn.setRequestProperty("User-Agent", "trading-terminal-app");
+        if (conn.getResponseCode() != 200) throw new IOException("下载失败 HTTP " + conn.getResponseCode());
+        try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(zipFile)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        } finally {
+            conn.disconnect();
+        }
+
+        // 解压到临时目录并校验完整性，成功后才替换旧目录（失败不留半成品）
+        File newDir = new File(getFilesDir(), FE_CACHE_DIR + "_new");
+        deleteRecursive(newDir);
+        unzip(zipFile, newDir);
+        if (!new File(newDir, "index.html").isFile()) {
+            throw new IOException("前端包缺少 index.html");
+        }
+
+        File cacheDir = new File(getFilesDir(), FE_CACHE_DIR);
+        File backup = new File(getFilesDir(), FE_CACHE_DIR + "_old");
+        deleteRecursive(backup);
+        if (cacheDir.exists() && !cacheDir.renameTo(backup)) throw new IOException("替换缓存目录失败");
+        if (!newDir.renameTo(cacheDir)) throw new IOException("启用新缓存目录失败");
+        deleteRecursive(backup);
+        zipFile.delete();
+        writeLocalFeVersion(version);
+        toastOnUiThread("前端资源已更新，下次启动生效");
+    }
+
+    /** 安全解压：跳过绝对路径 / 路径穿越（zip slip）条目 */
+    private static void unzip(File zipFile, File targetDir) throws IOException {
+        String base = targetDir.getCanonicalPath() + File.separator;
+        try (ZipInputStream zin = new ZipInputStream(new FileInputStream(zipFile))) {
+            ZipEntry entry;
+            while ((entry = zin.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (name.contains("..") || name.startsWith("/") || name.contains("\\")) continue;
+                File out = new File(targetDir, name);
+                if (!out.getCanonicalPath().startsWith(base)) continue;
+                if (entry.isDirectory()) {
+                    out.mkdirs();
+                    continue;
+                }
+                out.getParentFile().mkdirs();
+                try (FileOutputStream out2 = new FileOutputStream(out)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = zin.read(buf)) > 0) out2.write(buf, 0, n);
+                }
+            }
+        }
+    }
+
+    private static void deleteRecursive(File dir) {
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                if (c.isDirectory()) deleteRecursive(c);
+                else c.delete();
+            }
+        }
+        dir.delete();
+    }
+
     private void openInstaller(Uri apkUri) {
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
@@ -274,7 +404,7 @@ public class MainActivity extends Activity {
         return mime != null ? mime : "application/octet-stream";
     }
 
-    /** 把 appassets.local 的请求映射到 assets/ 目录；其它 host 一律放行走网络 */
+    /** 把 appassets.local 的请求映射到热更缓存目录 → assets 兜底；其它 host 一律放行走网络 */
     private class LocalAssetWebViewClient extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -282,10 +412,18 @@ public class MainActivity extends Activity {
             if (!LOCAL_HOST.equals(url.getHost())) return null;   // API / WS 走真实网络
             String path = url.getPath();
             if (path == null || path.isEmpty() || path.endsWith("/")) path = (path == null ? "" : path) + "index.html";
-            path = path.substring(1);                              // 去掉开头 '/'
+            // 统一相对路径：URL 里的 /web/ 前缀对应 assets 的 web/ 目录；
+            // 缓存目录里直接是 dist 相对路径（index.html、assets/xxx.js），没有 web/ 前缀
+            String relPath = path.startsWith("/web/") ? path.substring(5) : path.substring(1);
             try {
-                InputStream in = getAssets().open(path);
-                return new WebResourceResponse(mimeOf(path), null, in);
+                // 1. 热更缓存目录优先（上次下载的新版前端）
+                File cached = new File(getFilesDir(), FE_CACHE_DIR + "/" + relPath);
+                if (cached.isFile() && cached.length() > 0) {
+                    return new WebResourceResponse(mimeOf(relPath), null, new FileInputStream(cached));
+                }
+                // 2. APK 内置 assets 兜底
+                InputStream in = getAssets().open("web/" + relPath);
+                return new WebResourceResponse(mimeOf(relPath), null, in);
             } catch (FileNotFoundException e) {
                 return new WebResourceResponse("text/plain", "utf-8",
                         new ByteArrayInputStream("404 not found".getBytes()));
