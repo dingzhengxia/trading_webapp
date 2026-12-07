@@ -150,6 +150,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { usePositionStore } from '@/stores/positionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useDraftSettings } from '@/composables/useDraftSettings'
+import { useSnackbarStore } from '@/stores/snackbar'
 import { usePullToRefresh } from '@/composables/usePullToRefresh'
 import ControlPanel from '@/components/ControlPanel.vue'
 import PositionsTable from '@/components/PositionsTable.vue'
@@ -304,14 +305,36 @@ const startTrading = () => {
   void runAction({
     canRun: () => coinCount.value > 0,
     run: () => {
-      const plan = settingsStore.settings
-      if (!plan) return
-      // payload 必须是服务端 settings：草稿里可能有 ''/NaN（diffKeys 会跳过、服务端保留
-      // 旧值），直接发草稿等于把非法值原样带出去。
-      uiStore.launchTask(ENDPOINTS.tradingStart, plan, '自动开仓', coinCount.value)
-      // launchTask 是 fire-and-forget（不能 await）：立刻收起抽屉，把视线还给持仓表
-      configOpen.value = false
-      void nextTick(() => openConfigBtn.value?.$el?.focus())
+      // 2026-12-07 App 端 bug 修复：此前直接发内存里的 settingsStore.settings，
+      // App 端该副本与服务端漂移（UI 草稿显示 60 个空头币，发出去的计划却为空），
+      // 后端广播「任务列表为空」——不成功、无报错、台账也无记录。
+      // 现在保存草稿后强制重取服务端权威配置，发出去的永远是服务器刚确认的值。
+      void settingsStore.fetchSettings().then(() => {
+        const plan = settingsStore.settings
+        if (!plan) return
+        // payload 必须与服务端一致：以服务端配置里的实际币数做守卫与进度总数，
+        // 不再信任 UI 草稿的 coinCount（它可能与服务端状态不一致）。
+        const planCount =
+          (plan.enable_long_trades ? (plan.long_coin_list?.length ?? 0) : 0) +
+          (plan.enable_short_trades ? (plan.short_coin_list?.length ?? 0) : 0)
+        if (planCount === 0) {
+          uiStore.logStore.addLog({
+            message: '[前端] 未发送开仓请求：服务端配置里无可开仓币种（多头/空头开关或币种清单为空），请检查开仓设置。',
+            level: 'error',
+            timestamp: new Date().toLocaleTimeString(),
+          })
+          useSnackbarStore().show({
+            message: '未发送开仓：服务端配置里没有可开仓币种，请检查多头/空头开关与币种清单是否保存成功',
+            color: 'error',
+            timeout: 8000,
+          })
+          return
+        }
+        uiStore.launchTask(ENDPOINTS.tradingStart, plan, '自动开仓', planCount)
+        // launchTask 是 fire-and-forget（不能 await）：立刻收起抽屉，把视线还给持仓表
+        configOpen.value = false
+        void nextTick(() => openConfigBtn.value?.$el?.focus())
+      })
     },
   })
 }

@@ -310,10 +310,26 @@ class TradingService:
             return f"{label} {len(plan)} 个币合计 {total:.0f} USD（{detail}）"
 
         side_texts = [t for t in (_side_text('多', long_plan), _side_text('空', short_plan)) if t]
-        await log_message(
-            "📋 开仓计划：" + ('｜'.join(side_texts) if side_texts
-                              else '无可开仓币种（请检查币种清单与总价值）'),
-            "info")
+
+        # 空计划必须显式失败（2026-12-07 App 端反馈：开 60 个空头币最后什么都没发生，
+        # 既没成功也没报错、台账无记录——请求里开关/清单为空时这里原来只发一条 info 日志）
+        if not order_plan:
+            empty_reason = (
+                '无可开仓币种：'
+                f"多头{'开' if config.get('enable_long_trades') else '关'}"
+                f"({len(config.get('long_coin_list') or [])} 币 / "
+                f"总额 {config.get('total_long_position_value')} USD)、"
+                f"空头{'开' if config.get('enable_short_trades') else '关'}"
+                f"({len(config.get('short_coin_list') or [])} 币 / "
+                f"总额 {config.get('total_short_position_value')} USD)。"
+                '请检查开仓设置是否保存成功。')
+            await log_message(f"❌ 开仓计划：{empty_reason}", "error")
+            record_batch('plan', '自动开仓',
+                         items=[{'coin': '—', 'side': '-', 'target_value': None,
+                                 'success': False, 'error': empty_reason}])
+            return
+
+        await log_message("📋 开仓计划：" + '｜'.join(side_texts), "info")
 
         # 开仓记录：先固化「当时选的币种/权重/总价值」快照，任务结束后逐笔落库
         snapshot = {

@@ -89,15 +89,7 @@ const defaultSettings: UserSettings = {
   rebalance_bollinger_width_spike_ratio: 2.0,
 };
 
-/** 保存后必须按服务端回传值校正的字段：前端无法自行算出正确值。 */
-const SERVER_AUTHORITATIVE_FIELDS = [
-  'trade_cooldown_enabled',
-  'trade_cooldown_minutes',
-  'trade_cooldown_until',
-  'trade_cooldown_triggered_by',
-  'api_key',
-  'api_secret',
-] as const
+/** 服务端保存接口回传完整 user_settings（掩码+服务端计算的权威值），见 patchSettings。 */
 
 export const useSettingsStore = defineStore('settings', () => {
   const settings = ref<UserSettings | null>(null)
@@ -171,9 +163,11 @@ export const useSettingsStore = defineStore('settings', () => {
       )?.user_settings
       if (returned && settings.value) {
         const local = settings.value as unknown as Record<string, unknown>
-        for (const key of SERVER_AUTHORITATIVE_FIELDS) {
-          if (key in returned) local[key] = returned[key]
-        }
+        // 服务端权威字段（冷静时间/密钥掩码等前端算不出来）+ 全量合并：
+        // 2026-12-07 App 端 bug——只合并 6 个权威字段时，内存副本其余键可能
+        // 与服务端漂移（UI 显示 60 个空头币，开仓发出去的却是空计划）。
+        // 保存成功即以服务端落库值为准，整个 user_settings 覆盖本地副本。
+        Object.assign(local, returned)
       }
       return { ok: true, detail: '' }
     } catch (error) {
