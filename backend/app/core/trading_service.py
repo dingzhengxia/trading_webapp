@@ -344,6 +344,16 @@ class TradingService:
                                                   for it in order_plan],
                                                  exchange, bool(config.get('confirm_against_trend')))
                 if not allowed:
+                    # 台账闭环（用户反馈 2026-12-07：逆势待确认的开仓「既没成功也没报错」）：
+                    # 闸门拦截 = 本次任务已中止，必须把开头落的那条「进行中」记录改判，
+                    # 否则它永远 ok=0 fail=0 挂在台账里，看起来像一次无声消失的开仓。
+                    cancelled_items = [
+                        {**it, 'success': False,
+                         'error': '逆势开仓待确认已中止（前端确认后会重新发起开仓）'}
+                        for it in pending_items]
+                    record_batch('plan', '自动开仓', items=cancelled_items, snapshot=snapshot,
+                                 allocations={'long': long_plan, 'short': short_plan},
+                                 record_id=pending_id)
                     return
 
             async def worker(plan_item):
