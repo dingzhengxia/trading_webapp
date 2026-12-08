@@ -97,6 +97,12 @@ def _masked_settings(settings: Dict[str, Any]) -> Dict[str, Any]:
 @router.get("", response_model=SettingsResponse)
 def get_settings(settings: Dict[str, Any] = Depends(get_settings_dependency)):
     """获取所有用户配置和可选币种列表（交易所密钥以掩码返回，不回传明文）。"""
+    # 冷静期到期即时解除：后台巡检 30s 一轮，这里让打开/刷新设置页立刻看到
+    # 正确状态（否则过期后开关仍显示「冷静中」，但没有剩余时间，用户会困惑）。
+    if bool(settings.get('trade_cooldown_enabled')):
+        from ..protection.trade_cooldown import release_if_expired
+        if release_if_expired():
+            settings = app_config.load_settings()
     return {
         "user_settings": _masked_settings(settings),
         "available_coins": app_config.AVAILABLE_COINS,

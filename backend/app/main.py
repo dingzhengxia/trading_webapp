@@ -16,6 +16,7 @@ from .core.security import access_key_warning, verify_ws_token, ws_auth_disabled
 from .core.ui_log_sink import install_ui_log_sink
 from .core.websocket_manager import log_message, manager
 from .protection.service import shutdown_protection, startup_protection
+from .protection.trade_cooldown import shutdown_cooldown, startup_cooldown
 from .reports.service import shutdown_reports, startup_reports
 from .signals.service import shutdown_signals, startup_signals
 
@@ -54,6 +55,8 @@ async def lifespan(app: FastAPI):
         await log_message(warning, "error")
     else:
         print("[SECURITY] 访问密钥已配置（启动日志不展示密钥内容）。")
+    # 冷静期到期自动解除（30s 巡检；启动先补一次，重启后早已过期的状态会立刻关掉）
+    startup_cooldown()
     # 信号引擎：默认 signal_scan_enabled=False，启动不发起任何行情请求
     try:
         await startup_signals()
@@ -71,6 +74,7 @@ async def lifespan(app: FastAPI):
         print(f"--- [WARNING] 周期报告启动失败（不影响交易主功能）: {e} ---")
     print("---" * 20)
     yield
+    await shutdown_cooldown()
     await shutdown_reports()
     await shutdown_protection()
     await shutdown_signals()

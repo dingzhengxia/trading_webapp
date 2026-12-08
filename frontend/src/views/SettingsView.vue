@@ -137,6 +137,17 @@
                       <HelpTip :text="HELP.settings.cooldownState" />
                     </v-alert>
                   </v-col>
+                  <v-col v-else-if="cooldownExpired" cols="12">
+                    <v-alert
+                      type="info"
+                      variant="tonal"
+                      density="compact"
+                      class="text-caption"
+                    >
+                      ⏳ 冷静期已到期，服务端正在自动解除（约 30 秒内开关自动关闭，刷新页面可立即确认）。
+                      到期后开仓已不再被拒绝。
+                    </v-alert>
+                  </v-col>
                   <NumberField
                     v-model="draft.trade_cooldown_minutes"
                     label="冷静时长（分钟）"
@@ -348,6 +359,14 @@ const cooldownRemaining = computed<string | null>(() => {
   const leftMin = Math.ceil((new Date(s.trade_cooldown_until).getTime() - tick) / 60000)
   return leftMin > 0 ? String(leftMin) : null
 })
+// 到期但服务端尚未解除（巡检/刷新前的最多 30s 窗口）：给出明确提示，而不是
+// 只剩一个开着却没有倒计时的开关，让人以为冷静期卡死了。
+const cooldownExpired = computed<boolean>(() => {
+  const s = settingsStore.settings
+  const tick = nowTick.value
+  if (!s?.trade_cooldown_enabled || !s.trade_cooldown_until) return false
+  return new Date(s.trade_cooldown_until).getTime() - tick <= 0
+})
 
 onMounted(() => {
   // 每次进入都拉一次服务端最新值：冷静期可能已被“连亏自动触发”打开，
@@ -355,6 +374,9 @@ onMounted(() => {
   void settingsStore.fetchSettings()
   cooldownTimer = window.setInterval(() => {
     nowTick.value = Date.now()
+    // 冷静期到期由服务端自动解除（30s 巡检）：页面必须跟着重拉，
+    // 否则开关会永远停在「冷静中」，用户以为没关掉。
+    void settingsStore.fetchSettings()
   }, 30000)
 })
 

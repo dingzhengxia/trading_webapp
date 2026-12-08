@@ -48,6 +48,57 @@ DEFAULTS: Dict[str, Any] = {
 
 _income_cache: Dict[str, Tuple[float, Any]] = {}
 _income_lock = asyncio.Lock()
+_reaper_task: Optional[asyncio.Task] = None
+
+
+def release_if_expired() -> bool:
+    """若冷静期已到期，立即落库解除并返回 True。启动/定时巡检/接口读取共用。
+
+    2026-12-08 用户反馈：到期后没人开仓时，开关会一直显示「冷静中」，
+    因为原先只在 blocking_reason（下一次开仓）里惰性解除。
+    """
+    settings = _load_settings()
+    if not bool(settings.get('trade_cooldown_enabled', False)):
+        return False
+    if cooldown_state(settings) is not None:
+        return False
+    release_cooldown()
+    return True
+
+
+async def _cooldown_reaper(interval_seconds: float = 30.0) -> None:
+    """后台巡检：冷静期到点自动关掉开关（不依赖「下一次开仓」）。"""
+    while True:
+        try:
+            release_if_expired()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - 后台巡检不能因单次异常停摆
+            logger.warning(f'🧊 冷静期到期巡检异常（下轮重试）: {exc}')
+        await asyncio.sleep(interval_seconds)
+
+
+def startup_cooldown() -> None:
+    """lifespan 启动：先同步补一次（重启后可能早已过期），再挂后台巡检。"""
+    global _reaper_task
+    try:
+        release_if_expired()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f'🧊 冷静期启动检查异常: {exc}')
+    if _reaper_task is not None and not _reaper_task.done():
+        return
+    _reaper_task = asyncio.create_task(_cooldown_reaper(), name='trade-cooldown-reaper')
+
+
+async def shutdown_cooldown() -> None:
+    global _reaper_task
+    task, _reaper_task = _reaper_task, None
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 def _load_settings() -> Dict[str, Any]:

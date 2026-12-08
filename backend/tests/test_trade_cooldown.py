@@ -205,3 +205,33 @@ def test_settings_specials_ignores_unrelated_update():
     updated = {'leverage': 5}
     _apply_cooldown_specials(updated, {})
     assert 'trade_cooldown_until' not in updated
+
+
+# ------------------------------------------------------------------ 到期自动解除
+def test_release_if_expired_closes_switch_without_next_open():
+    """到期后无需下一次开仓：巡检/读取接口直接落库关掉开关（用户 2026-12-08 反馈）。"""
+    tc.open_cooldown('auto', 60)
+    settings = app_config.load_settings()
+    settings['trade_cooldown_until'] = (
+        datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    app_config.save_settings(settings)
+
+    assert tc.release_if_expired() is True
+    after = app_config.load_settings()
+    assert after['trade_cooldown_enabled'] is False
+    assert after['trade_cooldown_until'] is None
+    assert after['trade_cooldown_triggered_by'] is None
+    assert after['trade_cooldown_streak_baseline']  # 解除基线已推进
+    # 幂等：再次巡检不会重复写库
+    assert tc.release_if_expired() is False
+
+
+def test_release_if_expired_keeps_active_cooldown():
+    """未到期绝不能提前解除。"""
+    tc.open_cooldown('manual', 60)
+    assert tc.release_if_expired() is False
+    assert bool(app_config.load_settings().get('trade_cooldown_enabled')) is True
+
+
+def test_release_if_expired_noop_when_disabled():
+    assert tc.release_if_expired() is False
