@@ -305,36 +305,34 @@ const startTrading = () => {
   void runAction({
     canRun: () => coinCount.value > 0,
     run: () => {
-      // 2026-12-07 App 端 bug 修复：此前直接发内存里的 settingsStore.settings，
-      // App 端该副本与服务端漂移（UI 草稿显示 60 个空头币，发出去的计划却为空），
-      // 后端广播「任务列表为空」——不成功、无报错、台账也无记录。
-      // 现在保存草稿后强制重取服务端权威配置，发出去的永远是服务器刚确认的值。
-      void settingsStore.fetchSettings().then(() => {
-        const plan = settingsStore.settings
-        if (!plan) return
-        // payload 必须与服务端一致：以服务端配置里的实际币数做守卫与进度总数，
-        // 不再信任 UI 草稿的 coinCount（它可能与服务端状态不一致）。
-        const planCount =
-          (plan.enable_long_trades ? (plan.long_coin_list?.length ?? 0) : 0) +
-          (plan.enable_short_trades ? (plan.short_coin_list?.length ?? 0) : 0)
-        if (planCount === 0) {
-          uiStore.logStore.addLog({
-            message: '[前端] 未发送开仓请求：服务端配置里无可开仓币种（多头/空头开关或币种清单为空），请检查开仓设置。',
-            level: 'error',
-            timestamp: new Date().toLocaleTimeString(),
-          })
-          useSnackbarStore().show({
-            message: '未发送开仓：服务端配置里没有可开仓币种，请检查多头/空头开关与币种清单是否保存成功',
-            color: 'error',
-            timeout: 8000,
-          })
-          return
-        }
-        uiStore.launchTask(ENDPOINTS.tradingStart, plan, '自动开仓', planCount)
-        // launchTask 是 fire-and-forget（不能 await）：立刻收起抽屉，把视线还给持仓表
-        configOpen.value = false
-        void nextTick(() => openConfigBtn.value?.$el?.focus())
-      })
+      // 2026-12-11 App 端修复：不要再额外 fetchSettings()——
+      // commitDraft()→patchSettings() 保存成功后已用服务端落库值全量覆盖
+      // settingsStore.settings（见 settingsStore.patchSettings），这里拿到的
+      // 就是权威配置。此前多这一次异步请求会 Object.assign 同一个响应式对象，
+      // 触发 useDraftSettings 的 watch 在异步时序里重灌草稿，导致「未保存直接
+      // 开仓」时配置漂移/报错（PC 端先保存再开没事，App 端未保存就点才触发）。
+      const plan = settingsStore.settings
+      if (!plan) return
+      const planCount =
+        (plan.enable_long_trades ? (plan.long_coin_list?.length ?? 0) : 0) +
+        (plan.enable_short_trades ? (plan.short_coin_list?.length ?? 0) : 0)
+      if (planCount === 0) {
+        uiStore.logStore.addLog({
+          message: '[前端] 未发送开仓请求：配置里无可开仓币种（多头/空头开关或币种清单为空），请检查开仓设置。',
+          level: 'error',
+          timestamp: new Date().toLocaleTimeString(),
+        })
+        useSnackbarStore().show({
+          message: '未发送开仓：配置里没有可开仓币种，请检查多头/空头开关与币种清单',
+          color: 'error',
+          timeout: 8000,
+        })
+        return
+      }
+      uiStore.launchTask(ENDPOINTS.tradingStart, plan, '自动开仓', planCount)
+      // launchTask 是 fire-and-forget（不能 await）：立刻收起抽屉，把视线还给持仓表
+      configOpen.value = false
+      void nextTick(() => openConfigBtn.value?.$el?.focus())
     },
   })
 }

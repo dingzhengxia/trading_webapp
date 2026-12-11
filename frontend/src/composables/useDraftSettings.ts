@@ -39,7 +39,8 @@ const isDirty: ComputedRef<boolean> = computed(
 )
 
 let watchersReady = false
-let commitInFlight = false
+/** 正在进行的保存任务：并发调用等待它，而不是直接失败（见 commitDraft）。 */
+let commitInFlight: Promise<boolean> | null = null
 let autoSave: ReturnType<typeof debounce> | null = null
 
 const deepClone = (value: UserSettings): UserSettings => JSON.parse(JSON.stringify(value))
@@ -85,49 +86,63 @@ function diffKeys(): Record<string, unknown> {
  * @returns 是否提交成功（无差异视为成功）
  */
 export async function commitDraft(force = false, alwaysInclude: string[] = []): Promise<boolean> {
-  if (!draft.value || commitInFlight) return false
-  if (!force && !isDirty.value) {
-    // 无差异也是一次“保存成功”（服务端状态已与草稿一致），同样要刷新时间戳，
-    // 否则动作链路（先提交再开仓）后界面仍显示上一次的旧时间
-    lastSavedAt.value = Date.now()
-    return true
-  }
+  if (!draft.value) return false
+  // 已有一笔保存在进行中：等待它完成并复用其结果，而不是直接返回 false。
+  // 2026-12-11 App 端 bug：切换开关后立即点开仓，1.5s 防抖自动保存正在飞，
+  // 旧实现直接 false → ensureSaved 判定失败 → 开仓动作被静默取消、请求没发出，
+  // 界面还停在「未保存」。等这次保存落地即可消除竞态（PC 端快，很少撞上）。
+  if (commitInFlight) return commitInFlight
 
-  commitInFlight = true
-  const store = useSettingsStore()
-  const payload = diffKeys()
-  const snapshot = draft.value as unknown as Record<string, unknown>
-  for (const key of alwaysInclude) {
-    if (snapshot[key] !== undefined) payload[key] = snapshot[key]
-  }
-  let ok = true
-  try {
-    if (Object.keys(payload).length > 0) {
-      const result = await store.patchSettings(payload as Partial<UserSettings>)
-      ok = result.ok
-      if (!ok) {
-        useSnackbarStore().show({
-          // 服务端原因（例如“open_maker_retries 超出允许范围 [0,10]”）必须原样展示
-          message: `保存失败：${result.detail}`,
-          color: 'error',
-          timeout: 8000,
-        })
-      }
+  const task = (async () => {
+    if (!force && !isDirty.value) {
+      // 无差异也是一次“保存成功”（服务端状态已与草稿一致），同样要刷新时间戳，
+      // 否则动作链路（先提交再开仓）后界面仍显示上一次的旧时间
+      lastSavedAt.value = Date.now()
+      return true
     }
-  } catch (error) {
-    ok = false
-    useSnackbarStore().show({
-      message: `保存失败：${getErrorMessage(error)}`,
-      color: 'error',
-      timeout: 8000,
-    })
+
+    const store = useSettingsStore()
+    const payload = diffKeys()
+    const snapshot = draft.value as unknown as Record<string, unknown>
+    for (const key of alwaysInclude) {
+      if (snapshot[key] !== undefined) payload[key] = snapshot[key]
+    }
+    let ok = true
+    try {
+      if (Object.keys(payload).length > 0) {
+        const result = await store.patchSettings(payload as Partial<UserSettings>)
+        ok = result.ok
+        if (!ok) {
+          useSnackbarStore().show({
+            // 服务端原因（例如“open_maker_retries 超出允许范围 [0,10]”）必须原样展示
+            message: `保存失败：${result.detail}`,
+            color: 'error',
+            timeout: 8000,
+          })
+        }
+      }
+    } catch (error) {
+      ok = false
+      useSnackbarStore().show({
+        message: `保存失败：${getErrorMessage(error)}`,
+        color: 'error',
+        timeout: 8000,
+      })
+    }
+    if (ok) {
+      baselineJson.value = JSON.stringify(draft.value)
+      lastSavedAt.value = Date.now()
+    }
+    return ok
+  })()
+
+  commitInFlight = task
+  try {
+    return await task
+  } finally {
+    // 只允许属于自己的那次任务清标志，避免晚到的调用误清新任务的 in-flight
+    if (commitInFlight === task) commitInFlight = null
   }
-  if (ok) {
-    baselineJson.value = JSON.stringify(draft.value)
-    lastSavedAt.value = Date.now()
-  }
-  commitInFlight = false
-  return ok
 }
 
 function ensureWatchers(): void {
@@ -177,10 +192,10 @@ export interface UseDraftSettingsReturn {
 /**
  * 设置草稿模式入口。多实例共享同一份模块级草稿；内部 watcher 只注册一次。
  *
- * 动作链路（开仓 / 校准）只调 `await commitDraft()`，**不要**先 flushDraftSave 再
- * commitDraft：debounce.flush() 会同步触发内部的 void commitDraft() 置位
- * commitInFlight，紧随的 await commitDraft() 会因 in-flight 直接返回 false（假失败）。
- * diff 是基于 draft 与基线的，防抖窗口内的编辑本来就在 draft 里，一次提交全覆盖。
+ * 动作链路（开仓 / 校准）直接 `await commitDraft()` 即可：它现在会等待正在进行的
+ * 防抖自动保存完成并复用其结果（2026-12-11 修复了此前 in-flight 直接返回 false、
+ * 导致「改完开关立即开仓」时开仓被静默取消的 bug）。diff 基于 draft 与基线，
+ * 防抖窗口内的编辑本来就在 draft 里，一次提交全覆盖。
  */
 export function useDraftSettings(): UseDraftSettingsReturn {
   ensureWatchers()
