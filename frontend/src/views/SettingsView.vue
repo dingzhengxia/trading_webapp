@@ -308,6 +308,7 @@ import { ref, computed, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useSnackbarStore } from '@/stores/snackbar'
 import { useDraftSettings } from '@/composables/useDraftSettings'
+import { useCooldownGuard } from '@/composables/useCooldownGuard'
 import { formatClockTime } from '@/utils/format'
 import CoinPoolsManager from '@/components/CoinPoolsManager.vue'
 import PageSkeleton from '@/components/PageSkeleton.vue'
@@ -349,31 +350,23 @@ const persistNow = async () => {
   })
 }
 
-// 冷静期剩余分钟：本地 30s 刷新一次（服务端 until 为准，前端只做展示）
-const nowTick = ref(Date.now())
+// 冷静期倒计时与到期判断统一复用全局守卫（App.vue / TradingView 同一份），
+// 不再本地维护 nowTick，避免三处各写一套时间判断。
+// 本页独有的 timer 只负责到期后重拉服务端让开关自动回落。
 let cooldownTimer: number | undefined
+const cooldownGuard = useCooldownGuard()
 const cooldownRemaining = computed<string | null>(() => {
-  const s = settingsStore.settings
-  const tick = nowTick.value // 显式引用，保证随定时器重算
-  if (!s?.trade_cooldown_enabled || !s.trade_cooldown_until) return null
-  const leftMin = Math.ceil((new Date(s.trade_cooldown_until).getTime() - tick) / 60000)
-  return leftMin > 0 ? String(leftMin) : null
+  const min = cooldownGuard.remainingMinutes.value
+  return min === null ? null : String(min)
 })
-// 到期但服务端尚未解除（巡检/刷新前的最多 30s 窗口）：给出明确提示，而不是
-// 只剩一个开着却没有倒计时的开关，让人以为冷静期卡死了。
-const cooldownExpired = computed<boolean>(() => {
-  const s = settingsStore.settings
-  const tick = nowTick.value
-  if (!s?.trade_cooldown_enabled || !s.trade_cooldown_until) return false
-  return new Date(s.trade_cooldown_until).getTime() - tick <= 0
-})
+const cooldownExpired = cooldownGuard.isExpired
 
+// 到期后由服务端 30s 巡检解除；这里定时重拉让开关自动回落到「关闭」。
 onMounted(() => {
   // 每次进入都拉一次服务端最新值：冷静期可能已被“连亏自动触发”打开，
   // 草稿没有未保存改动时 useDraftSettings 会自动重灌成最新值。
   void settingsStore.fetchSettings()
   cooldownTimer = window.setInterval(() => {
-    nowTick.value = Date.now()
     // 冷静期到期由服务端自动解除（30s 巡检）：页面必须跟着重拉，
     // 否则开关会永远停在「冷静中」，用户以为没关掉。
     void settingsStore.fetchSettings()

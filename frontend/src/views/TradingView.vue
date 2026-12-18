@@ -150,6 +150,7 @@ import { useUiStore } from '@/stores/uiStore'
 import { usePositionStore } from '@/stores/positionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useDraftSettings } from '@/composables/useDraftSettings'
+import { useCooldownGuard } from '@/composables/useCooldownGuard'
 import { useSnackbarStore } from '@/stores/snackbar'
 import { usePullToRefresh } from '@/composables/usePullToRefresh'
 import ControlPanel from '@/components/ControlPanel.vue'
@@ -172,6 +173,7 @@ const configTabs = [
 
 const uiStore = useUiStore()
 const positionStore = usePositionStore()
+const { isActive: cooldownActive, reason: cooldownReason } = useCooldownGuard()
 
 // 手机：页面顶部下拉 → 只刷新持仓/盈亏数据（不整页 reload）
 const pull = usePullToRefresh(ref<HTMLElement | null>(null), () => positionStore.fetchPositions())
@@ -249,6 +251,7 @@ const sideSummary = (side: 'long' | 'short'): string => {
  * 按钮 aria-describedby 到这里，禁用原因不只有视觉这一条通道。
  */
 const actionHint = computed(() => {
+  if (cooldownActive.value) return cooldownReason.value
   if (uiStore.isRunning) return '有任务正在运行，完成后可再开仓'
   if (submitting.value) return '正在保存配置…'
   if (!hydrated.value) return '正在加载配置…'
@@ -257,7 +260,9 @@ const actionHint = computed(() => {
 })
 
 const busy = computed(() => uiStore.isRunning || submitting.value)
-const openDisabled = computed(() => busy.value || !hydrated.value || coinCount.value === 0)
+const openDisabled = computed(
+  () => busy.value || !hydrated.value || coinCount.value === 0 || cooldownActive.value,
+)
 
 const openAriaLabel = computed(() => {
   const total = totalValue.value === null ? '未知' : `${formatUsdCompact(totalValue.value)} 美元`
@@ -302,6 +307,21 @@ const runAction = async (options: { canRun: () => boolean; run: () => void }): P
 }
 
 const startTrading = () => {
+  // 冷静期前置拦截：在所有操作（保存草稿 / 提交任务）之前判断，避免走完流程
+  // 最后才被后端拒绝。按钮虽已置灰，这里兜底一次防止绕过 UI 直接调用。
+  if (cooldownActive.value) {
+    uiStore.logStore.addLog({
+      message: `[前端] 未发送开仓请求：${cooldownReason.value}`,
+      level: 'warning',
+      timestamp: new Date().toLocaleTimeString(),
+    })
+    useSnackbarStore().show({
+      message: `未发送开仓：${cooldownReason.value}`,
+      color: 'warning',
+      timeout: 8000,
+    })
+    return
+  }
   void runAction({
     canRun: () => coinCount.value > 0,
     run: () => {

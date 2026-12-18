@@ -2,6 +2,7 @@
 import { useAuthStore } from '@/stores/authStore'
 import { useUiStore } from '@/stores/uiStore'
 import { usePositionStore } from '@/stores/positionStore'
+import { useCooldownGuard } from '@/composables/useCooldownGuard'
 
 declare global {
   interface Window {
@@ -145,6 +146,8 @@ class WebSocketService {
         case 'trend_cooldown':
           // 连续逆势确认达到阈值，后端已自动打开冷静期
           uiStore.showTrendNotice(data.payload?.message || '已自动进入冷静期')
+          // 立即重取服务端状态，让全局开仓按钮即时置灰（不必等 30s tick）
+          void useCooldownGuard().refresh()
           break
       }
     }

@@ -107,11 +107,13 @@
         height="44"
         min-width="168"
         class="dock-btn"
+        :disabled="cooldownActive"
+        :title="cooldownReason || HELP.trading.btnOpenDock"
         @click="openTradingConfig"
       >
-        开仓
+        {{ cooldownActive ? '冷静期中' : '开仓' }}
       </v-btn>
-      <HelpTip class="d-none d-sm-inline-flex" :text="HELP.trading.btnOpenDock" />
+      <HelpTip class="d-none d-sm-inline-flex" :text="cooldownReason || HELP.trading.btnOpenDock" />
 
       <v-btn
         variant="outlined"
@@ -150,6 +152,7 @@ import { useDisplay, useTheme } from 'vuetify'
 import { useUiStore } from '@/stores/uiStore'
 import { usePositionStore } from '@/stores/positionStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useCooldownGuard } from '@/composables/useCooldownGuard'
 import { useAuthStore } from '@/stores/authStore'
 import websocketService from '@/services/websocket'
 import { primaryNav, secondaryNav } from '@/config/nav'
@@ -175,9 +178,19 @@ const settingsStore = useSettingsStore()
 const authStore = useAuthStore()
 const positionStore = usePositionStore()
 const router = useRouter()
+const { isActive: cooldownActive, reason: cooldownReason } = useCooldownGuard()
 
 // 全局底栏「开仓」：切到交易页并打开开仓设置抽屉（抽屉本体在 TradingView）
+// 冷静期前置拦截：按钮已置灰，这里再兜底一次（防止绕过 disabled 直接触发）。
 const openTradingConfig = () => {
+  if (cooldownActive.value) {
+    uiStore.logStore.addLog({
+      message: `[前端] 冷静期中，不允许打开开仓：${cooldownReason.value}`,
+      level: 'warning',
+      timestamp: new Date().toLocaleTimeString(),
+    })
+    return
+  }
   uiStore.tradingConfigOpen = true
   if (currentRoute.path !== '/trading') void router.push('/trading')
 }
