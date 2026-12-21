@@ -51,6 +51,24 @@ def max_streak(settings: Optional[Dict[str, Any]] = None) -> int:
         return DEFAULT_MAX_STREAK
 
 
+def current_streak(settings: Optional[Dict[str, Any]] = None) -> int:
+    """当前已确认的逆势次数（note_confirmed 之外的只读读取，供闸门预判）。"""
+    settings = settings if settings is not None else _load_settings()
+    try:
+        return max(0, int(settings.get('trend_against_streak') or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def would_trigger(streak: int, threshold: int) -> bool:
+    """这次逆势确认后是否会触发冷静期（streak + 1 > threshold）。
+
+    用户口径（2026-12-21）：当逆势次数已达上限、这次确认会进冷静期时，
+    不再弹「仍要开仓」确认框让用户白点一次，而是直接拒绝并提示冷静期。
+    """
+    return (int(streak) + 1) > int(threshold)
+
+
 def _market_trend_module():
     from ..signals.market_trend import get_market_trend
     return get_market_trend
@@ -123,11 +141,7 @@ def note_confirmed(has_against: bool) -> Dict[str, Any]:
     """
     settings = _load_settings()
     threshold = max_streak(settings)
-    streak = 0
-    try:
-        streak = int(settings.get('trend_against_streak') or 0)
-    except (TypeError, ValueError):
-        streak = 0
+    streak = current_streak(settings)
     minutes = int(settings.get('trade_cooldown_minutes') or 60) or 60
 
     if not has_against:

@@ -11,12 +11,12 @@
     persistent
     @update:model-value="(v: boolean) => !v && uiStore.dismissTrend()"
   >
-    <v-card v-if="uiStore.trendConfirm">
-      <v-card-title class="d-flex align-center">
+    <v-card v-if="uiStore.trendConfirm" class="d-flex flex-column" style="max-height: 85vh">
+      <v-card-title class="d-flex align-center flex-shrink-0">
         <v-icon color="warning" class="mr-2">mdi-alert-outline</v-icon>
         逆势开仓提醒
       </v-card-title>
-      <v-card-text>
+      <v-card-text class="flex-grow-1" style="overflow-y: auto; min-height: 0">
         <p class="mb-3">{{ uiStore.trendConfirm.message }}</p>
         <v-list density="compact" class="pa-0 mb-2">
           <v-list-item
@@ -42,7 +42,7 @@
           超过 {{ uiStore.trendConfirm.max }} 次将自动进入冷静期。
         </p>
       </v-card-text>
-      <v-card-actions>
+      <v-card-actions class="flex-shrink-0" style="position: sticky; bottom: 0; background: var(--v-theme-surface, #fff)">
         <v-spacer />
         <v-btn variant="text" @click="uiStore.dismissTrend()">取消开仓</v-btn>
         <v-btn color="warning" variant="flat" @click="uiStore.confirmTrend()">仍要开仓</v-btn>

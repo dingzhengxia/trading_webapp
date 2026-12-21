@@ -161,6 +161,36 @@ def test_triggered_cooldown_blocks_entries(monkeypatch):
     tc.release_cooldown()
 
 
+# ---------------------------------------------------------------- 上限预判（2026-12-21）
+def test_would_trigger_boundary():
+    # 阈值 3：streak 0/1/2 时这次确认不触发；streak 3 时这次（第 4 次）触发
+    assert not tg.would_trigger(0, 3)
+    assert not tg.would_trigger(1, 3)
+    assert not tg.would_trigger(2, 3)
+    assert tg.would_trigger(3, 3)
+    assert tg.would_trigger(4, 3)
+
+
+def test_current_streak_reads_settings():
+    settings = app_config.load_settings()
+    settings['trend_against_streak'] = 3
+    app_config.save_settings(settings)
+    assert tg.current_streak() == 3
+    # 非法值按 0 处理
+    settings['trend_against_streak'] = 'bad'
+    app_config.save_settings(settings)
+    assert tg.current_streak() == 0
+
+
+def test_would_trigger_at_limit_matches_note_confirmed():
+    # 预判与真实计数一致：streak=threshold 时 note_confirmed(True) 确实触发
+    settings = app_config.load_settings()
+    settings['trend_against_streak'] = tg.DEFAULT_MAX_STREAK
+    app_config.save_settings(settings)
+    assert tg.would_trigger(tg.current_streak(), tg.max_streak(settings))
+    assert tg.note_confirmed(True)['triggered']
+
+
 # ---------------------------------------------------------------- 文案
 def test_describe_and_warn_payload():
     items = [tg._against_item('BTC', 'sell', 'long')]

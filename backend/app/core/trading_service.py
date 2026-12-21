@@ -50,22 +50,37 @@ class TradingService:
             return {"is_running": False}
 
     async def _trend_gate(self, request_id: Optional[str], entries: List[Dict[str, Any]],
-                          exchange: Any, confirm: bool) -> bool:
+                          exchange: Any, confirm: bool) -> tuple:
         """逆势开仓提示闸（手动交易/计划开仓共用，见 protection/trend_guard.py）。
 
-        返回 True = 放行继续执行（无逆势，或用户已确认）；
-        返回 False = 首次逆势且未确认：已广播 trend_confirm_required，调用方应立即中止任务。
+        返回 (allowed, reason)：
+        - (True, '') = 放行继续执行（无逆势，或用户已确认）；
+        - (False, 'confirm') = 首次逆势且未确认：已广播 trend_confirm_required，
+          调用方中止任务等待前端确认；
+        - (False, 'cooldown') = 逆势次数已达上限，本次直接触发冷静期并拒绝，
+          不再弹确认框。
         """
         try:
             screen = await screen_entries(exchange, entries)
             against = screen.get('against') or []
             market = screen.get('market')
             if against and not confirm:
+                # 用户口径（2026-12-21）：逆势次数已达上限、这次确认会进冷静期时，
+                # 不再弹「仍要开仓」确认框让用户白点一次，直接触发冷静期并拒绝本次开仓。
+                settings = load_settings()
+                streak = trend_guard.current_streak(settings)
+                threshold = trend_guard.max_streak(settings)
+                if trend_guard.would_trigger(streak, threshold):
+                    outcome = trend_guard.note_confirmed(True)  # 触发冷静期（streak 清零）
+                    await log_message(f"🧊 [冷静期] {outcome['message']} 本次逆势开仓已直接拒绝。", "warning")
+                    await ws_manager.broadcast({'type': 'trend_cooldown',
+                                                'payload': {'message': outcome['message']}})
+                    return False, 'cooldown'
                 await log_message(f"🧭 [逆势提示] {trend_guard.describe(against, market)}，"
                                   f"等待前端确认（request_id={request_id}）", "warning")
                 await ws_manager.broadcast({'type': 'trend_confirm_required',
                                             'payload': trend_guard.warn_payload(request_id, against, market)})
-                return False
+                return False, 'confirm'
 
             # 用户已确认逆势（或全部顺势/中性）：计数（顺势清零），可能触发冷静期
             outcome = trend_guard.note_confirmed(bool(against))
@@ -75,10 +90,10 @@ class TradingService:
             if outcome.get('triggered'):
                 await ws_manager.broadcast({'type': 'trend_cooldown',
                                             'payload': {'message': outcome['message']}})
-            return True
+            return True, ''
         except Exception as e:  # noqa: BLE001 - 闸门故障不能阻断交易
             await log_message(f"⚠️ 逆势检查异常（放行）: {e}", "warning")
-            return True
+            return True, ''
 
     async def _execute_and_log_task(self, task_name: str, task_coro: Awaitable):
         start_time = time.time()
@@ -355,17 +370,20 @@ class TradingService:
         async with get_exchange_for_task() as exchange:
             # 逆势开仓提示闸：市场趋势与开仓方向相反时，未确认则广播确认请求并中止
             if order_plan:
-                allowed = await self._trend_gate(config.get('request_id'),
-                                                 [{'coin': it.get('coin'), 'side': it.get('side')}
-                                                  for it in order_plan],
-                                                 exchange, bool(config.get('confirm_against_trend')))
+                allowed, gate_reason = await self._trend_gate(
+                    config.get('request_id'),
+                    [{'coin': it.get('coin'), 'side': it.get('side')}
+                     for it in order_plan],
+                    exchange, bool(config.get('confirm_against_trend')))
                 if not allowed:
                     # 台账闭环（用户反馈 2026-12-07：逆势待确认的开仓「既没成功也没报错」）：
                     # 闸门拦截 = 本次任务已中止，必须把开头落的那条「进行中」记录改判，
                     # 否则它永远 ok=0 fail=0 挂在台账里，看起来像一次无声消失的开仓。
+                    cancel_error = ('逆势开仓已达上限，已自动进入冷静期，本次开仓被拒绝'
+                                    if gate_reason == 'cooldown'
+                                    else '逆势开仓待确认已中止（前端确认后会重新发起开仓）')
                     cancelled_items = [
-                        {**it, 'success': False,
-                         'error': '逆势开仓待确认已中止（前端确认后会重新发起开仓）'}
+                        {**it, 'success': False, 'error': cancel_error}
                         for it in pending_items]
                     record_batch('plan', '自动开仓', items=cancelled_items, snapshot=snapshot,
                                  allocations={'long': long_plan, 'short': short_plan},
@@ -490,8 +508,9 @@ class TradingService:
             gate_entries = [{'coin': t.coin, 'side': t.side}
                             for t in tasks if t.side and not t.skip_reason]
             if gate_entries:
-                allowed = await self._trend_gate(payload.get('request_id'), gate_entries,
-                                                 exchange, bool(payload.get('confirm_against_trend')))
+                allowed, _gate_reason = await self._trend_gate(
+                    payload.get('request_id'), gate_entries,
+                    exchange, bool(payload.get('confirm_against_trend')))
                 if not allowed:
                     return
 
