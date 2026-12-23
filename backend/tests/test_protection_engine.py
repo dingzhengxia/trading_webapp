@@ -455,3 +455,76 @@ def test_status_log_throttles_repeated_lines():
     finally:
         engine.logger.log = orig
     engine._STATUS_LOG_LAST.clear()
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-23 孤儿止损单堆积（6 仓位 / 37 张 STOP）：两本条件单账合并与撤单分派
+# ---------------------------------------------------------------------------
+class _AlgoExchange:
+    """同时提供新版 Algo 接口与旧版 fetch_open_orders 的测试替身。"""
+
+    def __init__(self, base, algo_orders=None):
+        self._base = base
+        self.algo_orders = list(algo_orders or [])
+        self.algo_query_calls = []
+        self.algo_cancel_calls = []
+
+    def __getattr__(self, name):
+        return getattr(self._base, name)
+
+    def market(self, symbol):
+        return {'id': 'BTCUSDC'}
+
+    async def fapiPrivateGetOpenAlgoOrders(self, params=None):
+        self.algo_query_calls.append(params)
+        return list(self.algo_orders)
+
+    async def fapiPrivateDeleteAlgoOrder(self, params=None):
+        self.algo_cancel_calls.append(params)
+        return {'algoId': params.get('algoId'), 'status': 'PENDING_CANCEL'}
+
+    async def fapiPrivatePostAlgoOrder(self, params=None):
+        raise AssertionError('测试中不应新建 Algo 单')
+
+
+def test_algo_compat_merges_algo_and_legacy_conditional_orders(fake_exchange):
+    """新旧两套条件单必须一起查、按单号去重，并标记来源供撤单分派。"""
+    import asyncio
+    from app.protection import algo_compat
+
+    fake_exchange._open_orders = [
+        {"id": "777", "clientOrderId": "PM_WS_SL_001BTCUSDC_L_abcdefgh",
+         "symbol": SYMBOL, "type": "STOP_MARKET", "side": "sell",
+         "status": "open", "stopPrice": 95000.0},  # 与 Algo 单同号 → 去重
+        {"id": "888", "clientOrderId": "PM_WS_SL_002BTCUSDC_L_abcdefgh",
+         "symbol": SYMBOL, "type": "STOP_MARKET", "side": "sell",
+         "status": "open", "stopPrice": 96000.0},  # 仅旧版条件单账有
+    ]
+    ex = _AlgoExchange(fake_exchange, algo_orders=[
+        {"algoId": 777, "clientAlgoId": "PM_WS_SL_001BTCUSDC_L_abcdefgh",
+         "symbol": "BTCUSDC", "type": "STOP_MARKET", "side": "SELL",
+         "algoStatus": "UNTRIGGERED", "triggerPrice": 95000.0},
+        {"algoId": 999, "clientAlgoId": "PM_WS_SL_003BTCUSDC_L_abcdefgh",
+         "symbol": "BTCUSDC", "type": "STOP_MARKET", "side": "SELL",
+         "algoStatus": "UNTRIGGERED", "triggerPrice": 97000.0},
+    ])
+    orders = asyncio.run(algo_compat.fetch_open_algo_orders(ex, SYMBOL, {}, _FakeRest()))
+    assert len(ex.algo_query_calls) == 1
+    ids = {str(o.get('algoId') or o.get('id')) for o in orders}
+    assert ids == {'777', '888', '999'}
+    sources = {str(o.get('algoId') or o.get('id')): o.get('_source') for o in orders}
+    assert sources['777'] == 'algo'
+    assert sources['888'] == 'legacy'
+    assert sources['999'] == 'algo'
+
+
+def test_algo_compat_cancel_dispatches_by_source(fake_exchange):
+    """旧版单走 cancel_order，Algo 单走 DELETE algoOrder，不能混用。"""
+    import asyncio
+    from app.protection import algo_compat
+
+    ex = _AlgoExchange(fake_exchange)
+    asyncio.run(algo_compat.cancel_algo_order(ex, SYMBOL, "888", {}, _FakeRest(), source="legacy"))
+    asyncio.run(algo_compat.cancel_algo_order(ex, SYMBOL, "999", {}, _FakeRest(), source="algo"))
+    assert fake_exchange.cancel_order_calls[-1] == ("888", SYMBOL)
+    assert ex.algo_cancel_calls[-1] == {"symbol": "BTCUSDC", "algoId": "999"}

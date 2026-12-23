@@ -84,3 +84,49 @@ def test_orphan_cleanup_cancels_orders_for_symbols_without_positions(
     cancel_all_symbols = {call[0] for call in fake_exchange.cancel_all_orders_calls}
     assert "orphan-1" in cancelled_ids or "DOGE/USDT:USDT" in cancel_all_symbols
     assert "active-1" not in cancelled_ids
+
+
+def test_orphan_cleanup_covers_stop_conditional_and_algo_orders(
+    fake_exchange, async_logger, fast_sleep,
+):
+    """孤儿清理必须覆盖旧版 stop 条件单与新版 Algo 条件单，不只扫普通挂单。"""
+    fake_exchange._open_orders = [
+        {"id": "orphan-stop", "symbol": "BTC/USDC:USDC", "type": "STOP_MARKET"},
+        {"id": "active-stop", "symbol": "HYPE/USDC:USDC", "type": "STOP_MARKET"},
+    ]
+
+    class _WithAlgo:
+        markets = {
+            "BTC/USDC:USDC": {"id": "BTCUSDC"},
+            "HYPE/USDC:USDC": {"id": "HYPEUSDC"},
+        }
+        algo_orders = [
+            {"algoId": 55555, "symbol": "BTCUSDC", "type": "STOP_MARKET",
+             "side": "SELL", "triggerPrice": "45000"},
+            {"algoId": 66666, "symbol": "HYPEUSDC", "type": "STOP_MARKET",
+             "side": "SELL", "triggerPrice": "67.5"},
+        ]
+        algo_cancel_calls = []
+
+        def __getattr__(self, name):
+            return getattr(fake_exchange, name)
+
+        def market(self, symbol):
+            return self.markets.get(symbol, {"id": symbol})
+
+        async def fapiPrivateGetOpenAlgoOrders(self, params=None):
+            return list(self.algo_orders)
+
+        async def fapiPrivateDeleteAlgoOrder(self, params=None):
+            self.algo_cancel_calls.append(params)
+            return {}
+
+    ex = _WithAlgo()
+    _run(sl_tp_module.cleanup_orphan_sltp_orders_async(
+        ex, {"HYPE/USDC:USDC"}, async_logger,
+    ))
+
+    cancelled_ids = {call[0] for call in fake_exchange.cancel_order_calls}
+    assert "orphan-stop" in cancelled_ids
+    assert "active-stop" not in cancelled_ids
+    assert ex.algo_cancel_calls == [{"symbol": "BTCUSDC", "algoId": "55555"}]

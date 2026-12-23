@@ -134,8 +134,8 @@ async def _find_stop_orders(exchange, symbol, side, position, current_price, con
     return [o for o in orders if _is_program_stop(o, side, raw_ps, current_price)]
 
 
-async def _cancel_algo(exchange, symbol, algo_id, conf):
-    result = await cancel_algo_order(exchange, symbol, algo_id, conf, RUNTIME.rest)
+async def _cancel_algo(exchange, symbol, algo_id, conf, source="algo"):
+    result = await cancel_algo_order(exchange, symbol, algo_id, conf, RUNTIME.rest, source=source)
     RUNTIME.orders_cache.pop(symbol, None)
     return result
 
@@ -146,9 +146,10 @@ async def _cancel_stop_orders(exchange, symbol, stops, conf):
         if not algo_id:
             continue
         try:
-            await _cancel_algo(exchange, symbol, algo_id, conf)
-        except Exception:
-            pass
+            await _cancel_algo(exchange, symbol, algo_id, conf,
+                               source=order.get("_source") or "algo")
+        except Exception as exc:  # noqa: BLE001 - 撤单失败必须可见，不能静默留孤儿单
+            logger.warning(f"[{symbol}] 撤销保护STOP {algo_id} 失败: {exc}")
 
 
 async def _cancel_program_stops_for_flat(exchange, symbol, side, conf):
@@ -156,6 +157,10 @@ async def _cancel_program_stops_for_flat(exchange, symbol, side, conf):
     try:
         orders = await _get_open_algo_orders(exchange, symbol, conf, force=True)
         stops = [o for o in orders if _is_program_stop(o, side, "BOTH")]
+        # 开仓端遗留的 SL/TP/TS 条件单同样不能留在空仓上（否则下次开仓继承旧止损）
+        if bool(conf.get("take_over_external_stops", False)):
+            stops += [o for o in orders
+                      if _is_external_conditional_order(o) and o not in stops]
         if stops:
             await _cancel_stop_orders(exchange, symbol, stops, conf)
             logger.warning(f"[{symbol}/{side}] 🧹 仓位归零，清理旧保护STOP {len(stops)} 张。")

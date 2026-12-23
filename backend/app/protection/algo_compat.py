@@ -45,30 +45,64 @@ def _warn_once() -> None:
 
 def _normalize_legacy_order(order: Dict[str, Any]) -> Dict[str, Any]:
     """把 ccxt 标准条件单转成引擎识别的 Algo 字段结构。"""
+    info = order.get("info") if isinstance(order.get("info"), dict) else {}
     return {
         "algoId": order.get("id"),
-        "clientAlgoId": order.get("clientOrderId") or order.get("info", {}).get("clientOrderId"),
+        "clientAlgoId": order.get("clientOrderId") or info.get("clientOrderId"),
         "symbol": order.get("symbol"),
         "side": str(order.get("side") or "").upper(),
         "orderType": str(order.get("type") or "").upper(),
         "algoStatus": str(order.get("status") or "").upper(),
         "triggerPrice": order.get("stopPrice") or order.get("triggerPrice"),
-        "positionSide": order.get("info", {}).get("positionSide"),
+        "positionSide": info.get("positionSide"),
         "raw": order,
+        "_source": "legacy",
     }
 
 
 async def fetch_open_algo_orders(exchange: Any, symbol: str, conf: Dict[str, Any],
                                  rest: Any) -> List[Dict[str, Any]]:
-    """查询指定交易对的全部未触发条件单（已归一化）。"""
+    """查询指定交易对的全部未触发条件单（Algo + 旧版条件单两本账合并、去重）。
+
+    币安新旧两套条件单接口并存：``POST /fapi/v1/algoOrder`` 的单只出现在
+    ``GET /fapi/v1/openAlgoOrders``，而旧版 ``create_order(STOP_MARKET)`` 挂的
+    单只在 ``fetch_open_orders(..., {'stop': True})`` 里返回。只查其中一本账
+    会导致旧单「查不到 → 撤不掉 → 每次移动止损又挂新单」，日积月累堆出几十张
+    重复 STOP（2026-12-23：6 个仓位对 37 张止损单）。两本账一起查并按单号去重，
+    再配合 ``cancel_algo_order`` 按 ``_source`` 分派撤单，才能彻底收敛。
+    """
+    merged: List[Dict[str, Any]] = []
+    seen: set = set()
+
+    def _add(items: List[Dict[str, Any]]) -> None:
+        for o in items or []:
+            if not isinstance(o, dict):
+                continue
+            oid = str(o.get("algoId") or o.get("id") or "")
+            # 无单号的异常单也保留，避免漏撤
+            key = oid or f"anon-{len(seen)}"
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(o)
+
     if supports_algo(exchange):
         market_id = exchange.market(symbol)["id"]
         response = await rest.call(
             raw_rest_method(exchange, 'fapiPrivateGetOpenAlgoOrders'), {"symbol": market_id},
             priority="NORMAL", conf=conf)
         if isinstance(response, dict):
-            return response.get("orders") or response.get("data") or []
-        return response or []
+            response = response.get("orders") or response.get("data") or []
+        _add([{**o, "_source": "algo"} for o in (response or []) if isinstance(o, dict)])
+        # 旧版条件单兜底查询：失败不能影响已拿到的 Algo 单
+        try:
+            legacy = await rest.call(
+                raw_rest_method(exchange, 'fetch_open_orders'), symbol, None, None, {"stop": True},
+                priority="NORMAL", conf=conf)
+            _add([_normalize_legacy_order(o) for o in (legacy or [])])
+        except Exception as exc:  # noqa: BLE001 - 兼容不支持 stop 参数的 exchange/fake
+            logger.debug(f"[{symbol}] 旧版条件单查询跳过: {exc}")
+        return merged
 
     _warn_once()
     orders = await rest.call(
@@ -149,9 +183,14 @@ async def create_quantity_stop(exchange: Any, symbol: str, side: str,
 
 
 async def cancel_algo_order(exchange: Any, symbol: str, algo_id: Any,
-                            conf: Dict[str, Any], rest: Any) -> Any:
-    """撤销条件单（Algo 或旧版标准条件单均可）。"""
-    if supports_algo(exchange):
+                            conf: Dict[str, Any], rest: Any,
+                            source: str = "algo") -> Any:
+    """撤销条件单：Algo 单走 DELETE algoOrder，旧版条件单走 cancel_order。
+
+    ``source`` 来自 ``fetch_open_algo_orders`` 归一化结果的 ``_source`` 字段；
+    未知/缺省时仍按 Algo 接口撤（兼容旧调用方）。
+    """
+    if supports_algo(exchange) and source != "legacy":
         market_id = exchange.market(symbol)["id"]
         return await rest.call(
             raw_rest_method(exchange, 'fapiPrivateDeleteAlgoOrder'),

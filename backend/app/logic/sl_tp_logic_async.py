@@ -293,15 +293,58 @@ async def ensure_positions_sltp_async(exchange: ccxt.binanceusdm, positions: lis
 async def cleanup_orphan_sltp_orders_async(exchange: ccxt.binanceusdm, active_symbols: Set[str], async_logger) -> int:
     """清理"已无持仓的交易对"上残留的条件单/挂单。
 
-    实现 P0-6：拉取全部挂单，撤销 symbol 不在当前持仓集合中的挂单。
+    覆盖三本账：普通挂单、旧版条件单（stop=True）、新版 Algo 条件单
+    （fapiPrivateGetOpenAlgoOrders）。2026-12-23 事故：只扫 fetch_open_orders()
+    漏掉全部 STOP_MARKET 条件单，导致 6 个仓位上堆了 37 张孤儿止损单。
     任何查询/撤销失败都只记录日志，不影响同步 SL/TP 主流程。
     """
     active_upper = {str(symbol).upper() for symbol in (active_symbols or set())}
-    try:
-        open_orders = await exchange.fetch_open_orders()
-    except Exception as e:
-        await async_logger(f"⚠️ 获取全部挂单失败，跳过孤儿条件单清理: {e}", "warning")
-        return 0
+    open_orders = []
+    seen = set()
+
+    def _add(batch) -> None:
+        for order in batch or []:
+            if not isinstance(order, dict):
+                continue
+            oid = str(order.get('id') or order.get('algoId') or '')
+            key = oid or f'anon-{len(seen)}'
+            if key in seen:
+                continue
+            seen.add(key)
+            open_orders.append(order)
+
+    # 1) 普通挂单 + 旧版 stop 条件单
+    for params in (None, {'stop': True}):
+        try:
+            _add(await exchange.fetch_open_orders(None, None, None, params))
+        except Exception as e:
+            await async_logger(f"⚠️ 获取挂单失败（params={params}），跳过: {e}", "warning")
+
+    # 2) 新版 Algo 条件单（algoId 字段，symbol 为交易所格式如 BTCUSDC）
+    if hasattr(exchange, 'fapiPrivateGetOpenAlgoOrders'):
+        try:
+            response = await exchange.fapiPrivateGetOpenAlgoOrders({})
+            raw = response if isinstance(response, list) else (
+                (response or {}).get('orders') or (response or {}).get('data') or [])
+            markets = getattr(exchange, 'markets', None) or {}
+            id_to_symbol = {str(m.get('id')).upper(): s for s, m in markets.items()
+                            if isinstance(m, dict) and m.get('id')}
+            normalized = []
+            for o in raw:
+                if not isinstance(o, dict):
+                    continue
+                ex_sym = str(o.get('symbol') or '').upper()
+                normalized.append({
+                    'id': str(o.get('algoId') or o.get('id') or ''),
+                    'symbol': id_to_symbol.get(ex_sym, ex_sym),
+                    'type': str(o.get('type') or '').upper(),
+                    'side': str(o.get('side') or '').lower(),
+                    'stopPrice': o.get('triggerPrice'),
+                    '_cancel_via': 'algo',
+                })
+            _add(normalized)
+        except Exception as e:
+            await async_logger(f"⚠️ 获取 Algo 条件单失败，跳过: {e}", "warning")
 
     orphan_orders = []
     for order in open_orders or []:
@@ -311,11 +354,20 @@ async def cleanup_orphan_sltp_orders_async(exchange: ccxt.binanceusdm, active_sy
 
     cancelled_count = 0
     for order in orphan_orders:
+        oid = order.get('id')
+        if not oid:
+            continue
         try:
-            await exchange.cancel_order(order.get('id'), order.get('symbol'))
+            if order.get('_cancel_via') == 'algo':
+                market_id = (getattr(exchange, 'market', lambda _s: {})(
+                    order.get('symbol')) or {}).get('id', order.get('symbol'))
+                await exchange.fapiPrivateDeleteAlgoOrder(
+                    {'symbol': market_id, 'algoId': str(oid)})
+            else:
+                await exchange.cancel_order(oid, order.get('symbol'))
             cancelled_count += 1
         except Exception as e:
-            await async_logger(f"⚠️ 撤销孤儿挂单失败 {order.get('symbol')} {order.get('id')}: {e}", "warning")
+            await async_logger(f"⚠️ 撤销孤儿挂单失败 {order.get('symbol')} {oid}: {e}", "warning")
 
     if cancelled_count:
         await async_logger(f"🧹 已清理 {cancelled_count} 个无持仓交易对的孤儿条件单。", "info")

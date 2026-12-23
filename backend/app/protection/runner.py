@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from loguru import logger
 
+from ..logic.sl_tp_logic_async import cleanup_orphan_sltp_orders_async
 from . import cooldown, engine, ledger, lots, risk_model, tp_orders
 from .config import load_protection_config
 from .notifier import send_alert
@@ -1160,6 +1161,17 @@ async def protect_positions_main_v2(exchange) -> None:
             if V2.cycle_count % 100 == 0:
                 logger.info(f'💓 [v2 心跳] 第 {V2.cycle_count} 轮 | 守护 {len(active)} 个方向 | '
                             f'请求 {engine.RUNTIME.rest.stats().get("request_count", 0)} 次')
+                # 定期收敛孤儿条件单：已平仓币种上残留的 STOP 不会再有平仓事件触发
+                # _cancel_program_stops_for_flat，只能靠全量对账清理（2026-12-23：
+                # 6 个仓位累积 37 张止损单）。同时覆盖普通/旧版/Algo 三本挂单账。
+                try:
+                    async def _noop_log(msg: str, _level: str = 'info') -> None:
+                        logger.info(msg)
+
+                    await cleanup_orphan_sltp_orders_async(
+                        exchange, {k[0] for k in active}, _noop_log)
+                except Exception as exc:  # noqa: BLE001 - 巡检失败不能打断主循环
+                    logger.warning(f'孤儿条件单巡检异常: {exc}')
 
             interval = max(1.0, _f(conf.get('v2_poll_interval_sec'), 3.0))
             await asyncio.sleep(max(0.2, interval - (time.time() - started)))
