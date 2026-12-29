@@ -167,6 +167,39 @@ def test_level_breakout_emits_structured_record():
     assert record["price"] is not None
 
 
+def test_bos_title_states_direction_without_confusing_word():
+    """BOS 标题/正文必须一眼看出方向，不能把「多头突破」写成「结构破坏」。"""
+    from app.signals.analysis.strategies import check_level_breakout
+
+    config = _config()
+    config["strategy_params"]["level_breakout"] = {
+        "enabled": True, "volume_confirm": False, "volume_multiplier": 1.5,
+        "level_detection": {
+            "swing_pivots": {"enabled": True, "left_bars": 2, "right_bars": 2},
+            "rolling_pivots": {"enabled": False},
+        },
+        "breakout_period": 10, "volume_ma_period": 20,
+        "atr_period": 14, "atr_multiplier_breakout": 0.1,
+    }
+    closes = [100.0] * 20 + [110.0, 98.0, 97.0, 99.0, 115.0]
+    highs = [100.5] * 20 + [110.5, 99.0, 98.0, 100.0, 115.0]
+    lows = [99.5] * 20 + [109.0, 95.0, 95.0, 96.0, 112.0]
+    volumes = [1000.0] * 24 + [5000.0]
+    df = pd.DataFrame([{"timestamp": 1_700_000_000_000 + i * 3_600_000,
+                        "open": c, "high": h, "low": l, "close": c, "volume": v}
+                       for i, (c, h, l, v) in enumerate(zip(closes, highs, lows, volumes))])
+
+    check_level_breakout("BNB/USDC:USDC", "4h", config, df,
+                         config["strategy_params"]["level_breakout"], 0)
+    records = [r for r in _drain_queue() if r["strategy"] == "level_breakout"]
+    assert records
+    record = records[0]
+    assert record["direction"] == "long"
+    assert "多头突破前高(BOS)" in record["title"]
+    assert "结构破坏" not in record["title"] + record["message"]
+    assert "多头结构向上突破" in record["message"]
+
+
 def test_emit_signal_thread_safety_smoke():
     """emit_signal 可从普通线程调用（策略在线程池执行）。"""
     import threading

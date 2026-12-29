@@ -111,7 +111,7 @@ def _format_item(index: int, record: Dict[str, Any], body: Optional[str] = None)
         meta += f" · 价格 `{price}`"
     ratio = record.get('volume_ratio')
     if isinstance(ratio, (int, float)) and ratio > 0 and ratio != float('inf'):
-        meta += f" · 放量 `{ratio:.1f}x`"
+        meta += f" · 量比 `{ratio:.1f}x`"
 
     if body is None:
         body = str(record.get('message') or '').strip()

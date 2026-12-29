@@ -132,7 +132,7 @@ def _prepare_and_send_notification(config, symbol, timeframe, df, signal_info):
 
 def check_level_breakout(symbol, timeframe, config, df, breakout_params, config_index=0):
     """
-    实战波段前高/前低 (Swing Pivots) 结构破坏判断
+    实战波段前高/前低 (Swing Pivots) 结构突破判断
     """
     try:
         level_conf = breakout_params.get('level_detection', {})
@@ -193,7 +193,7 @@ def check_level_breakout(symbol, timeframe, config, df, breakout_params, config_
             original_type = closest_res.get('type', '阻力位')
 
             if original_type == '近期前高(Swing High)':
-                action_desc, structure_desc, signal_title, test_title = "强势突破近期前高", "构成多头市场结构破坏 (Bullish BOS)，趋势可能延续", f"🚨 {{vol_label}}多头结构破坏(BOS): {symbol} ({timeframe})", f"⚠️ 测试上方前高: {symbol} ({timeframe})"
+                action_desc, structure_desc, signal_title, test_title = "强势突破近期前高", "确认多头结构向上突破 (Bullish BOS)，趋势可能延续", f"🚨 {{vol_label}}多头突破前高(BOS): {symbol} ({timeframe})", f"⚠️ 测试上方前高: {symbol} ({timeframe})"
             else:
                 action_desc, structure_desc, signal_title, test_title = f"强势突破了关键压力 ({original_type})", "多头动能转强", f"🚨 {{vol_label}}突破关键压力: {symbol} ({timeframe})", f"⚠️ 测试上方压力: {symbol} ({timeframe})"
 
@@ -239,7 +239,7 @@ def check_level_breakout(symbol, timeframe, config, df, breakout_params, config_
             original_type = closest_sup.get('type', '支撑位')
 
             if original_type == '近期前低(Swing Low)':
-                action_desc, structure_desc, signal_title, test_title = "有效跌破近期前低", "构成空头市场结构破坏 (Bearish BOS)，趋势可能反转/延续", f"📉 {{vol_label}}空头结构破坏(BOS): {symbol} ({timeframe})", f"💡 测试下方前低: {symbol} ({timeframe})"
+                action_desc, structure_desc, signal_title, test_title = "有效跌破近期前低", "确认空头结构向下破位 (Bearish BOS)，趋势可能反转/延续", f"📉 {{vol_label}}空头跌破前低(BOS): {symbol} ({timeframe})", f"💡 测试下方前低: {symbol} ({timeframe})"
             else:
                 action_desc, structure_desc, signal_title, test_title = f"有效跌破了关键支撑 ({original_type})", "空头动能转强", f"📉 {{vol_label}}跌破关键支撑: {symbol} ({timeframe})", f"💡 测试下方支撑: {symbol} ({timeframe})"
 

@@ -107,7 +107,8 @@ def test_multiplier_zero_disables_filter():
 
 def test_item_shows_volume_ratio():
     _, text = notifier.format_signal_batch([_rec(volume_ratio=3.2)])
-    assert '`3.2x`' in text
+    assert '· 量比 `3.2x`' in text
+    assert '· 放量 `' not in text
     # inf 与缺失不显示
     _, text2 = notifier.format_signal_batch([_rec(volume_ratio=float('inf'))])
     assert '`inf' not in text2 and 'x`' not in text2.replace('43,210.50', '')
